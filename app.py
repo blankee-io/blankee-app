@@ -18453,13 +18453,17 @@ def confirm_transaction():
                     'remaining': remaining, 'note': '', 'drift': drift, 'drifts': drifts})
 
 
-@app.route('/api/bank/split/<path:transaction_id>', methods=['GET'])
+@app.route('/api/bank/split', methods=['GET'])
 @login_required
-def bank_split_editor(transaction_id):
-    """What the split editor needs for one bank row (bank_split.editor)."""
+def bank_split_editor():
+    """
+    What the split editor needs for one bank row (bank_split.editor). The id
+    is the bank's own text, so it travels as a parameter: Apache refuses an
+    encoded slash in a path.
+    """
     import bank_split
     try:
-        ok, message, item = bank_split.editor(current_user.id, transaction_id)
+        ok, message, item = bank_split.editor(current_user.id, request.args.get('transaction_id') or '')
     except Exception as e:
         log_exception(app.logger, 'BANK_SPLIT', f"user {current_user.id}: {e}")
         return jsonify({'status': 'error', 'message': _client_error(e)}), 500

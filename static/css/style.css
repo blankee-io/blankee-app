@@ -18910,6 +18910,11 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
     background-color: var(--secondary-lighter);
 }
 
+.bucket-prompt-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 /* The affirmative answer carries the weight - it is the one most rows want,
    and the one that makes the numbers correct. */
 .bucket-prompt-yes {
@@ -19432,8 +19437,11 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
 }
 
 /* Its button on the daily view, where a move button would be. */
+/* Padded out to a size a thumb can find; the margin takes the padding back,
+   so the row is no taller for it. */
 .dashboard-d-split-btn {
-    padding: 0;
+    margin: -10px -8px;
+    padding: 10px 12px;
     border: none;
     background: none;
     color: inherit;

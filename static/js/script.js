@@ -2978,13 +2978,14 @@ function categoriseBankRow(row, categoryId) {
    -------------------------------------------------------------------------- */
 
 var _splitEditorOpen = false;
+var SPLIT_MAX_LINES = 10;     // bank_split.MAX_PARTS
 
 function showSplitEditor(transactionId, symbol) {
     // Resolves to whether something was saved. One at a time: a second press
     // while the first is being fetched would open a second over it.
     if (_splitEditorOpen) { return Promise.resolve(false); }
     _splitEditorOpen = true;
-    return fetch("/api/bank/split/" + encodeURIComponent(transactionId), { headers: { "Accept": "application/json" } })
+    return fetch("/api/bank/split?transaction_id=" + encodeURIComponent(transactionId), { headers: { "Accept": "application/json" } })
         .then(function (r) { return r.json(); })
         .then(function (res) {
             if (!res || res.status !== "success") {
@@ -3068,6 +3069,7 @@ function _splitEditorRound(item, symbol, state) {
             var list = root.querySelector(".split-lines");
             var left = root.querySelector(".split-editor-left");
             var restPicked = state.rest != null;
+            var lastRest = null;
 
             function lineEls() { return Array.prototype.slice.call(list.querySelectorAll(".split-line")); }
             function categoryOf(el) { return el.querySelector(".split-line-category-id").value; }
@@ -3075,11 +3077,22 @@ function _splitEditorRound(item, symbol, state) {
                 return lineEls().filter(function (el) { return el.querySelector(".split-line-rest-input").checked; })[0] || null;
             }
 
+            // A bill's own figure, for a line whose amount nobody typed.
+            function planned(el) {
+                var c = byId[categoryOf(el)];
+                if (!c || !c.bill || !c.forecast || c.forecast.amount == null) { return ""; }
+                var cents = _splitCents(c.forecast.amount);
+                return cents > 0 && cents < total ? (cents / 100).toFixed(2) : "";
+            }
+
             // Which line takes the rest, until the person says: the allowance,
-            // whose forecast is only an estimate, or the last line.
+            // whose forecast is only an estimate, or the last line. Never one
+            // whose amount was typed.
             function defaultRest() {
                 if (restPicked && restEl()) { return; }
-                var els = lineEls();
+                var all = lineEls();
+                var els = all.filter(function (el) { return !el.dataset.typed; });
+                if (!els.length) { els = all; }
                 var open = els.filter(function (el) {
                     var c = byId[categoryOf(el)];
                     return c && !c.bill;
@@ -3091,13 +3104,19 @@ function _splitEditorRound(item, symbol, state) {
             function refresh() {
                 defaultRest();
                 var rest = restEl();
+                if (lastRest && lastRest !== rest && list.contains(lastRest)) {
+                    // Its amount was worked out, not typed, and goes with the
+                    // role: left behind it would count as money spoken for.
+                    lastRest.querySelector(".split-line-amount").value = planned(lastRest);
+                }
+                lastRest = rest;
                 var spent = 0, complete = true, seen = {}, lines = [];
                 lineEls().forEach(function (el) {
                     var amount = el.querySelector(".split-line-amount");
                     var isRest = el === rest;
                     amount.readOnly = isRest;
                     el.classList.toggle("split-line-is-rest", isRest);
-                    if (!isRest) { spent += _splitCents(amount.value); }
+                    if (!isRest) { spent += Math.max(0, _splitCents(amount.value)); }
                 });
                 lineEls().forEach(function (el) {
                     var amount = el.querySelector(".split-line-amount");
@@ -3129,6 +3148,7 @@ function _splitEditorRound(item, symbol, state) {
                 state.remember = root.querySelector(".split-editor-remember-input").checked;
                 answer = complete && lines.length > 1 ? lines : null;
                 confirmBtn.disabled = !answer;
+                root.querySelector('[data-split="add"]').disabled = lines.length >= SPLIT_MAX_LINES;
             }
 
             function addLine(line) {
@@ -3136,6 +3156,7 @@ function _splitEditorRound(item, symbol, state) {
                 var holder = document.createElement("div");
                 holder.innerHTML = _splitLineHtml(key, line, symbol, c ? c.name : "");
                 var el = holder.firstChild;
+                if (line.amount != null) { el.dataset.typed = "1"; }
                 list.appendChild(el);
                 if (state.rest != null && line.category_id != null &&
                         String(state.rest) === String(line.category_id)) {
@@ -3152,9 +3173,7 @@ function _splitEditorRound(item, symbol, state) {
                 onPick: function (el, c) {
                     // A bill brings its own figure; the rest works itself out.
                     var amount = el.querySelector(".split-line-amount");
-                    if (c.forecast && c.forecast.amount != null && !amount.value && !amount.readOnly) {
-                        amount.value = Number(c.forecast.amount).toFixed(2);
-                    }
+                    if (!el.dataset.typed && !amount.readOnly) { amount.value = planned(el); }
                     refresh();
                 }
             };
@@ -3170,10 +3189,15 @@ function _splitEditorRound(item, symbol, state) {
                     el.querySelector(".split-line-category-id").value = "";
                     showBankCategoryDropdown(el, f.value);
                 }
+                // A radio says input before it says change: without this the
+                // default below would take the choice straight back.
+                if (f.classList.contains("split-line-rest-input")) { restPicked = true; }
+                if (f.classList.contains("split-line-amount")) {
+                    f.closest(".split-line").dataset.typed = f.value ? "1" : "";
+                }
                 refresh();
             });
             root.addEventListener("change", function (ev) {
-                if (ev.target.classList.contains("split-line-rest-input")) { restPicked = true; }
                 refresh();
             });
             root.addEventListener("focusin", function (ev) {
@@ -3202,16 +3226,30 @@ function _splitEditorRound(item, symbol, state) {
                 if (ev.key === "Escape" && _bankDropdown) {
                     _bankDropdownHide();
                     ev.stopPropagation();
+                } else if (ev.key === "Tab") {
+                    _bankDropdownHide();
+                } else if (ev.key === "Enter" && ev.target.classList.contains("split-line-category")) {
+                    // The dialog takes Enter as its confirm button. In a
+                    // category it means the first one found.
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    var found = _bankDropdown && _bankDropdown.querySelector(".search-result");
+                    if (found) { found.click(); } else { _bankDropdownHide(); }
                 }
             });
             root.addEventListener("click", function (ev) {
+                // A field already focused says nothing when pressed again.
+                if (ev.target.classList.contains("split-line-category") && !_bankDropdown) {
+                    showBankCategoryDropdown(ev.target.closest(".split-line"), "");
+                }
                 var btn = ev.target.closest("button[data-split]");
                 if (!btn) { return; }
                 var what = btn.getAttribute("data-split");
                 if (what === "add") {
-                    var el = addLine({ category_id: null, amount: null });
+                    // Not focused: its list would open over this button, and
+                    // a second press would land on a category.
+                    addLine({ category_id: null, amount: null });
                     refresh();
-                    el.querySelector(".split-line-category").focus();
                 } else if (what === "remove") {
                     var gone = btn.closest(".split-line");
                     if (lineEls().length <= 2) {
@@ -3248,14 +3286,17 @@ function _splitEditorRound(item, symbol, state) {
                 return unsplit ? false : _splitEditorRound(item, symbol, state);
             }
             (res.changes || []).forEach(function (c) { bucketPromptChanges.push(c); });
+            // Other entries now, so the daily view's buttons are asked again.
+            window.bankSplitRows.forget();
             scheduleBucketRefresh();
             (res.drifts || []).forEach(function (d) { queueDriftPrompt(d); });
             if (res.remaining === 0 && typeof refreshNotificationBadge === "function") { refreshNotificationBadge(); }
             return true;
           })
           .catch(function () {
+            // Nothing is known to have been saved: the lines stay to send again.
             showToast("Could not reach the server.", "error");
-            return false;
+            return unsplit ? false : _splitEditorRound(item, symbol, state);
           });
     });
 }
@@ -3294,9 +3335,7 @@ window.bankSplitRows = (function () {
                 btn.innerHTML = '<i class="fa-solid fa-scissors"></i>';
                 btn.addEventListener("click", function (ev) {
                     ev.stopPropagation();
-                    showSplitEditor(hit.transaction_id, window.bankSplitRows.symbol).then(function (saved) {
-                        if (saved) { map = null; load(); }
-                    });
+                    showSplitEditor(hit.transaction_id, window.bankSplitRows.symbol);
                 });
                 row.insertBefore(btn, row.firstChild);
             });
@@ -3305,6 +3344,7 @@ window.bankSplitRows = (function () {
 
     return {
         symbol: "$",
+        forget: function () { map = null; asking = null; },
         decorate: function () {
             if (map) { draw(); return; }
             load().then(draw);
@@ -3953,6 +3993,22 @@ function scheduleBucketRefresh(immediate) {
 // two things moving at once.
 var BUCKET_BOUNCE_MS = 300;
 
+var _quietReload = null;
+
+function _reloadWhenQuiet() {
+    // Not under an open dialog - the prompt's other rows, a question about a
+    // changed bill, the balance that follows - and not before the answers
+    // and the recalculation behind them have been sent and come back.
+    if (_quietReload) { return; }
+    _quietReload = setInterval(function () {
+        if (_openConfirmModals.length || _bucketPromptOpen) { return; }
+        if (bucketRefreshTimer || bucketPromptChanges.length) { return; }
+        if (window.jQuery && window.jQuery.active) { return; }
+        clearInterval(_quietReload);
+        window.location.reload();
+    }, 400);
+}
+
 function applyBucketChanges(changes, arrays) {
     /* Fold the server's answers into a page's own entry arrays.
 
@@ -3964,6 +4020,17 @@ function applyBucketChanges(changes, arrays) {
        copy of the rules in bucket_confirmation.resolve, and the two would drift
        the first time one changed. */
     if (!changes || !changes.length || !arrays) { return 0; }
+    // The week and 3-month pages hold a week's entries as one sum per
+    // category, with no ids to find: a change there matches nothing, and an
+    // added row would stand beside the sum it belongs in. They are drawn
+    // again from the server instead, once nothing is in the way.
+    var sums = changes.some(function (ch) {
+        return (arrays[ch.table] || []).some(function (r) { return r.id == null; });
+    });
+    if (sums) {
+        _reloadWhenQuiet();
+        return 0;
+    }
     var touched = 0;
 
     changes.forEach(function (ch) {

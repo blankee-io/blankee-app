@@ -39,6 +39,13 @@ this file; the admin console links to it, it does not read it.
 - A split charge is left out of Suggested recurring: its total is nobody's
   recurring amount.
 
+### Fixed
+
+- **The week and 3-month pages follow the confirm prompt.** They hold a
+  week's entries as one sum, so a category changed in the prompt stayed
+  where it was until the page was reloaded. They now reload by themselves
+  once no dialog is open and nothing is being saved.
+
 ## 1.72.6 — 2026-11-25
 
 ### Fixed
