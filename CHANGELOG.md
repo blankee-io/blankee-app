@@ -18,7 +18,7 @@ this file; the admin console links to it, it does not read it.
   accounts, bundles, jobs, notifications, pages and settings - by name, by
   what the bank called it, by amount or by date, in any order ("rent dec",
   "wayfair 1814"). An entry shows its date and opens the day view on its
-  own row, lit for a moment; anything else opens its page, on it.
+  own row, boxed in red for a moment; anything else opens its page, on it.
 
 ### Changed
 

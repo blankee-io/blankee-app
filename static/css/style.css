@@ -1569,22 +1569,81 @@ body:has(#sideMenu) .nav-bar-container {
     color: var(--secondary-dark);
 }
 
-/* Where a result lands, lit for a moment. An outline rather than a colour:
-   rows are striped in several, and the light has to show on all of them. */
-.search-landing {
-    border-radius: 4px;
-    outline: 3px solid var(--accent);
-    outline-offset: -3px;
-    animation: search-landing 0.9s ease-in-out 3;
+/* Where a result lands: a box around it and an arrow above and below, over
+   the page for a few seconds (searchLanding in script.js, which sets where).
+   Under the nav bar (100), so it slides beneath it like the page does. */
+.search-landing-frame {
+    position: fixed;
+    top: calc(var(--y) - 4px);
+    left: calc(var(--x) - 4px);
+    z-index: 95;
+    width: calc(var(--w) + 8px);
+    height: calc(var(--h) + 8px);
+    border: 4px solid var(--danger);
+    border-radius: 8px;
+    box-shadow: 0 0 0 2px var(--white), 0 4px 18px var(--shadow-xl);
+    pointer-events: none;
+    animation: search-landing-in 0.3s ease-out;
+    transition: opacity 0.3s ease;
 }
 
-@keyframes search-landing {
-    0%, 100% { outline-color: var(--accent); }
-    50%      { outline-color: transparent; }
+.search-landing-frame[hidden] {
+    display: none;
+}
+
+.search-landing-frame.search-landing-out {
+    opacity: 0;
+}
+
+/* Red on white, so they show over any row's colour. */
+.search-landing-frame .search-landing-arrow {
+    /* Font Awesome sizes an icon's box by this, whatever its width says. */
+    --fa-width: 34px;
+
+    position: absolute;
+    left: 50%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: 34px;
+    height: 34px;
+    margin-left: -17px;
+    border: 3px solid var(--danger);
+    border-radius: 50%;
+    background-color: var(--white);
+    box-shadow: 0 2px 8px var(--shadow-xl);
+    color: var(--danger);
+    font-size: 18px;
+}
+
+.search-landing-above {
+    bottom: calc(100% + 8px);
+    animation: search-landing-above 0.7s ease-in-out infinite;
+}
+
+.search-landing-below {
+    top: calc(100% + 8px);
+    animation: search-landing-below 0.7s ease-in-out infinite;
+}
+
+@keyframes search-landing-in {
+    from { opacity: 0; transform: scale(1.06); }
+    to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes search-landing-above {
+    0%, 100% { transform: translateY(-8px); }
+    50%      { transform: translateY(0); }
+}
+
+@keyframes search-landing-below {
+    0%, 100% { transform: translateY(8px); }
+    50%      { transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .search-landing {
+    .search-landing-frame,
+    .search-landing-arrow {
         animation: none;
     }
 }

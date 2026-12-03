@@ -5525,10 +5525,51 @@ window.searchLanding = (function () {
     var params = new URLSearchParams(window.location.search);
     var done = false;
 
+    // The box around what was looked for, with an arrow above and below. Laid
+    // over the page rather than put on the thing itself: that may be a table
+    // row, which can hold no arrows, or a row the page is about to draw again
+    // - so it is asked for on every frame and followed. Gone after a few
+    // seconds, or at the first press.
+    var FRAME_MS = 5000;
+
+    function frame(find) {
+        var box = document.createElement('div');
+        box.className = 'search-landing-frame';
+        box.setAttribute('aria-hidden', 'true');
+        box.innerHTML = '<i class="fa-solid fa-arrow-down search-landing-arrow search-landing-above"></i>' +
+                        '<i class="fa-solid fa-arrow-up search-landing-arrow search-landing-below"></i>';
+        box.hidden = true;
+        document.body.appendChild(box);
+        var until = Date.now() + FRAME_MS, going = false;
+
+        function end() {
+            if (going) { return; }
+            going = true;
+            document.removeEventListener('pointerdown', end, true);
+            box.classList.add('search-landing-out');
+            setTimeout(function () { box.remove(); }, 350);
+        }
+        function follow() {
+            if (!box.isConnected) { return; }
+            var el = find();
+            var r = el ? el.getBoundingClientRect() : null;
+            box.hidden = !r || !r.width || !r.height;
+            if (!box.hidden) {
+                box.style.setProperty('--x', r.left + 'px');
+                box.style.setProperty('--y', r.top + 'px');
+                box.style.setProperty('--w', r.width + 'px');
+                box.style.setProperty('--h', r.height + 'px');
+            }
+            if (Date.now() > until) { end(); }
+            requestAnimationFrame(follow);
+        }
+        document.addEventListener('pointerdown', end, true);
+        requestAnimationFrame(follow);
+    }
+
     function flash(el) {
         el.scrollIntoView({ block: 'center' });
-        el.classList.add('search-landing');
-        setTimeout(function () { el.classList.remove('search-landing'); }, 2600);
+        frame(function () { return el; });
     }
 
     window.addEventListener('load', function () {
@@ -5560,6 +5601,7 @@ window.searchLanding = (function () {
     return {
         find: function () { return (params.get('find') || '').trim(); },
         account: function () { return params.get('account') || ''; },
+        frame: frame,
         flash: function (el) {
             if (done) { return; }
             done = true;
