@@ -49,7 +49,7 @@ from bank_redis import (
 from redis_crud import (
     get_recurring_mismatches as _get_recurring_mismatches_redis,
     upsert_recurring_mismatch, dismiss_recurring_mismatch, delete_recurring_mismatch,
-    upsert_recurring_suggestion, delete_recurring_suggestion
+    upsert_recurring_suggestion, delete_recurring_suggestion, user_currency
 )
 from bucket_utils import process_manual_entry_with_bucket, restore_bucket_for_category_change
 from push_notifications import apns_enabled, send_apns_notification, push_to_user, deep_link_from, badge_changed
@@ -18883,7 +18883,7 @@ def api_buckets_pending():
         # When the backlog is longer than one prompt should show, say so rather
         # than truncating silently.
         'shown': len(items) + len(bank_items),
-        'currency_type': getattr(current_user, 'currency_type', 'USD'),
+        'currency_type': user_currency(current_user.id),
     })
 
 
@@ -19265,7 +19265,7 @@ def api_autobalance_state():
         'savings_balance': float(savings) if savings is not None else None,
         'cards': cards,
         'to_confirm': auto_balance.pending_bucket_count(current_user.id),
-        'currency_type': getattr(current_user, 'currency_type', 'USD'),
+        'currency_type': user_currency(current_user.id),
     })
 
 

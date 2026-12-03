@@ -48,6 +48,31 @@ def _get_from_redis(table: str, user_id: int) -> Optional[List[Dict[str, Any]]]:
     return get_table_cache(table, user_id)
 
 
+def user_currency(user_id: int) -> str:
+    """
+    The person's currency code, from their settings: 'USD' when it cannot be read.
+
+    Ask this rather than current_user: the login's user object does not carry
+    the settings, so a getattr on it is its default for everybody.
+    """
+    import redis_manager
+    code = None
+    try:
+        client = redis_manager._redis_client
+        cached = client.get(f'users:v1:{user_id}') if client else None
+        code = json.loads(cached).get('currency_type') if cached else None
+    except Exception as e:
+        log_warning(logger, 'REDIS', f'user {user_id}: currency not read from the cache: {e}')
+    if not code:
+        try:
+            with get_db_pool().get_cursor(dictionary=True) as cursor:
+                cursor.execute('SELECT currency_type FROM users WHERE id = %s', (user_id,))
+                code = (cursor.fetchone() or {}).get('currency_type')
+        except Exception as e:
+            log_warning(logger, 'REDIS', f'user {user_id}: currency not read: {e}')
+    return code or 'USD'
+
+
 def _get_categories_from_redis(table_name: str, user_id: int) -> Optional[List[Dict[str, Any]]]:
     """
     Categories from the Redis cache, or None when the user is not hydrated.

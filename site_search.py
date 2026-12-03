@@ -146,20 +146,8 @@ def _day(value: Any) -> Optional[date]:
 
 def _symbol(user_id: int) -> str:
     """The person's currency, from their settings: the login's user object does not carry it."""
-    import json
-    import redis_manager
-    code = None
-    try:
-        cached = redis_manager._redis_client.get(f'users:v1:{user_id}') if redis_manager._redis_client else None
-        code = json.loads(cached).get('currency_type') if cached else None
-        if not code:
-            from db_connections import get_db_pool
-            with get_db_pool().get_cursor(dictionary=True) as cursor:
-                cursor.execute('SELECT currency_type FROM users WHERE id = %s', (user_id,))
-                code = (cursor.fetchone() or {}).get('currency_type')
-    except Exception as e:
-        log_warning(logger, TAG, f'user {user_id}: currency not read: {e}')
-    return CURRENCY.get(code or 'USD', '$')
+    from redis_crud import user_currency
+    return CURRENCY.get(user_currency(user_id), '$')
 
 
 def _money(amount: float, symbol: str) -> str:
