@@ -19257,6 +19257,201 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
     border-color: var(--primary);
 }
 
+/* A charge split on arrival: its lines, where the category field would be. */
+.bucket-prompt-parts {
+    flex: 1 1 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.bucket-prompt-parts li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-dark);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.bucket-prompt-part-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.bucket-prompt-part-amount {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+/* The split editor (showSplitEditor in script.js). */
+.generic-confirm .modal-content:has(.split-editor) {
+    max-width: 480px;
+}
+
+.split-editor {
+    text-align: left;
+}
+
+.split-line {
+    margin-bottom: 10px;
+    padding: 10px;
+    border: 1px solid var(--secondary-lighter);
+    border-radius: 10px;
+}
+
+.split-line-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.split-line-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.split-line-category,
+.split-line-amount {
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid var(--secondary-hover);
+    border-radius: 8px;
+    background-color: var(--white);
+    color: var(--text-dark);
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+}
+
+.split-line-category {
+    width: 100%;
+}
+
+.split-line-amount {
+    flex: 0 0 104px;
+    width: 104px;
+    text-align: right;
+}
+
+.split-line-category:focus,
+.split-line-amount:focus {
+    border-color: var(--primary);
+}
+
+.split-line-is-rest .split-line-amount {
+    background-color: var(--secondary-lighter);
+}
+
+.split-line-symbol {
+    color: var(--secondary-dark);
+    font-size: 14px;
+}
+
+.split-line-btn {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background-color: transparent;
+    color: var(--secondary-dark);
+    cursor: pointer;
+    transition: color 0.2s ease;
+}
+
+.split-line-btn:hover {
+    color: var(--danger);
+}
+
+.split-line-rest,
+.split-editor-remember {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    color: var(--secondary-dark);
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.split-line-rest-input,
+.split-editor-remember-input {
+    margin: 0;
+    accent-color: var(--primary);
+}
+
+#generic-confirm-modal .modal-content .split-line-note,
+.generic-confirm-stacked .modal-content .split-line-note {
+    margin: 6px 0 0;
+    color: var(--danger);
+    font-size: 12.5px;
+}
+
+.split-editor-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.split-editor-left {
+    color: var(--secondary-dark);
+    font-size: 13px;
+}
+
+.split-editor-over {
+    color: var(--danger);
+    font-weight: 600;
+}
+
+.split-editor-remember {
+    margin-top: 14px;
+    font-size: 13px;
+}
+
+.split-editor-undo {
+    display: block;
+    margin-top: 12px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--danger);
+    font-family: inherit;
+    font-size: 13px;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* Its button on the daily view, where a move button would be. */
+.dashboard-d-split-btn {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font-size: 12px;
+    opacity: 0.55;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.dashboard-d-split-btn:hover,
+.dashboard-d-split-on {
+    opacity: 1;
+}
+
+.dashboard-d-split-btn:hover {
+    transform: scale(1.45);
+}
+
 /* Its list. Fixed and on the body, placed by script against the field: the
    dialog's list of rows scrolls, and an absolutely positioned list would be
    cut off at its edge. Above the open dialog (.modal--open is 9000), below

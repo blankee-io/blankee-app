@@ -8,6 +8,37 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.73.0 — 2026-12-03
+
+### Added
+
+- **One bank charge, several categories.** Rent and utilities taken in one
+  payment, two wages in one deposit: Split, on a bank row in the confirm
+  prompt, files it under a category for each. One line takes what the
+  others leave, so the lines always add up to the bank's figure. A bill's
+  line settles the occurrence nearest the charge; an allowance's draws on
+  its period. Works on checking, income and card purchases, and for one
+  payment covering two cards.
+- **Splitting what is already confirmed.** On the daily view, entries the
+  bank brought in carry a scissors button, which opens the same editor and
+  can put a split back as one entry. The date and the total never change.
+  It warns when a bill was already paid by another entry.
+- **A company's split is remembered**, as categories rather than amounts:
+  the next charge arrives already split, its bills at their forecasts and
+  the rest on the line that takes it, waiting to be confirmed. It arrives
+  unsplit, with the lines offered, when a forecast is missing; and as the
+  one bill it is when it matches a single bill exactly.
+- **A split is offered** when the bills nearby add up to a charge to the
+  cent, and only one set of them does.
+
+### Changed
+
+- The database gains `linked_transactions.split_parts` and
+  `category_memory.split_lines`, both nullable. The previous release reads
+  a split row as imported, under its first line.
+- A split charge is left out of Suggested recurring: its total is nobody's
+  recurring amount.
+
 ## 1.72.6 — 2026-11-25
 
 ### Fixed

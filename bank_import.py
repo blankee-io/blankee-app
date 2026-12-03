@@ -995,7 +995,10 @@ def create_entries(user_id: int) -> Dict[str, Any]:
     # request to Claude for the rows the memory had nothing for, then the
     # writing. Asking per row would be a request per transaction.
     todo: List[Tuple[Dict[str, Any], Dict[str, Any], Optional[int], Optional[Dict[str, Any]]]] = []
-    taken: set = {str(r.get('imported_to_entry_id')) for r in stored if r.get('imported_to_entry_id')}
+    # A split row stands for several entries, and none of them is free to be
+    # claimed by another row.
+    import bank_split
+    taken: set = {str(i) for r in stored for i in bank_split.entry_ids(r)}
     from bank_redis import linked_account_kind
     # Money arriving on a card stays out of the budget - see normalize - unless
     # checking has not sent it CARD_FIRST_DAYS on: then it came from somewhere
@@ -1029,15 +1032,31 @@ def create_entries(user_id: int) -> Dict[str, Any]:
     picks = _claude_picks(user_id, todo)
     for row, plan, mem, rec in todo:
         when = _iso(row.get('date'))
+        split_lines: List[int] = []
         if rec is not None:
             update = absorb_record(user_id, dict(row, date=when), plan, rec)
         else:
-            if plan['entry_type'] == 'c_payment':
-                g: Dict[str, Any] = {}
-            else:
-                g = guess(user_id, row, plan, candidates(user_id, plan['table'], when, plan['credit_account_id']),
-                          mem=mem, ai=picks.get(str(row.get('transaction_id'))))
-            update = apply_guess(user_id, dict(row, date=when), plan, g)
+            update = None
+            g: Dict[str, Any] = {}
+            if plan['entry_type'] != 'c_payment':
+                # A merchant whose charge was split last time is split again,
+                # where its forecasts say how. One that is exactly a single
+                # bill of the split is that bill, paid on its own.
+                proposal = bank_split.propose(user_id, dict(row, date=when), plan)
+                if proposal and proposal['apply']:
+                    update = bank_split.apply_on_arrival(user_id, dict(row, date=when), plan, proposal, taken)
+                    if update:
+                        split_lines = [int(l['category_id']) for l in proposal['lines']]
+                if not update:
+                    cands = candidates(user_id, plan['table'], when, plan['credit_account_id'])
+                    alone = proposal and proposal.get('single')
+                    if alone:
+                        mem = None
+                        cands = [c for c in cands if c['category_id'] == alone] or cands
+                    g = guess(user_id, row, plan, cands, mem=mem,
+                              ai=None if alone else picks.get(str(row.get('transaction_id'))))
+            if not update:
+                update = apply_guess(user_id, dict(row, date=when), plan, g)
         if not update:
             skipped += 1
             continue
@@ -1048,9 +1067,12 @@ def create_entries(user_id: int) -> Dict[str, Any]:
         # projected charge on that statement to go (_interest_statement).
         first = when
         if rec is None:
-            statement = _interest_statement(user_id, plan['table'], g.get('category_id'), when)
-            if statement and statement < first:
-                first = statement
+            for cid in split_lines or [g.get('category_id')]:
+                statement = _interest_statement(user_id, plan['table'], cid, when)
+                if statement and statement < first:
+                    first = statement
+            # A part that is a payment towards a card moves that card too.
+            cards = cards or bool(split_lines and bank_split._touches_card(user_id, plan, split_lines))
         earliest = first if earliest is None or first < earliest else earliest
     if updates:
         bulk_upsert_linked_transactions(updates, user_id)
@@ -1257,8 +1279,11 @@ def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
     """
     import redis_manager
     from bank_redis import get_linked_transactions, _get_all_linked_accounts_raw
+    import bank_split
+    rows = get_linked_transactions(user_id) or []
+    # A split row is asked about once, at its first part.
     linked: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    for t in get_linked_transactions(user_id) or []:
+    for t in rows:
         if t.get('imported_to_entry_id') and t.get('imported_entry_type'):
             linked[(str(t['imported_entry_type']), str(t['imported_to_entry_id']))] = t
     accounts = {str(a.get('account_id')): a for a in (_get_all_linked_accounts_raw(user_id) or [])}
@@ -1289,8 +1314,12 @@ def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
                 except ValueError:
                     snap = None
             when = _iso(e.get('date'))
+            split = bank_split.describe(user_id, t, table) if bank_split.parts_of(t) else []
+            if split:
+                snap = None
             items.append({
                 'kind': 'bank',
+                'split': split,
                 'entry_id': e.get('id'),
                 'table': table,
                 'entry_type': entry_type,
@@ -1301,7 +1330,7 @@ def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
                 'card_name': cards.get(card_id, '') if card_id else '',
                 'credit_account_id': card_id,
                 'date': when,
-                'amount': float(e.get('amount') or 0),
+                'amount': float(t.get('amount') or 0) if split else float(e.get('amount') or 0),
                 'category_id': cid,
                 'category_name': names.get(cid, ''),
                 'source': _source(t.get('custom_category_confidence')),
@@ -1439,6 +1468,12 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
     when = _iso(target.get('date'))
     amount = float(target.get('amount') or 0)
     moved = new_cid != old_cid
+
+    import bank_split
+    if row and bank_split.parts_of(row):
+        if moved:
+            return False, 'This charge is split. Change the split instead.', None
+        return bank_split.confirm_parts(user_id, row, entry_type)
 
     target['pending'] = 0
     target['auto_confirmed'] = 0
@@ -1924,21 +1959,23 @@ def reconcile_summary(result: Optional[Dict[str, Any]]) -> str:
 
 def _count_pending_db(user_id: int) -> int:
     queries = (
-        "SELECT COUNT(*) FROM income_entries e JOIN income_categories c ON c.id = e.category_id "
-        " WHERE c.user_id = %s AND e.pending = 1",
-        "SELECT COUNT(*) FROM expense_entries e JOIN expense_categories c ON c.id = e.category_id "
-        " WHERE c.user_id = %s AND e.pending = 1",
-        "SELECT COUNT(*) FROM c_expense_entries e JOIN c_expense_categories c ON c.id = e.category_id "
-        "  JOIN credit_accounts a ON a.id = c.account_id WHERE a.user_id = %s AND e.pending = 1",
+        ('income', "SELECT e.id FROM income_entries e JOIN income_categories c ON c.id = e.category_id "
+                   " WHERE c.user_id = %s AND e.pending = 1"),
+        ('expense', "SELECT e.id FROM expense_entries e JOIN expense_categories c ON c.id = e.category_id "
+                    " WHERE c.user_id = %s AND e.pending = 1"),
+        ('c_expense', "SELECT e.id FROM c_expense_entries e JOIN c_expense_categories c ON c.id = e.category_id "
+                      "  JOIN credit_accounts a ON a.id = c.account_id WHERE a.user_id = %s AND e.pending = 1"),
     )
+    import bank_split
     total = 0
     try:
-        with get_db_pool().get_cursor() as cursor:
-            for sql in queries:
+        with get_db_pool().get_cursor(dictionary=True) as cursor:
+            cursor.execute("SELECT imported_entry_type, split_parts FROM linked_transactions "
+                           " WHERE user_id = %s AND split_parts IS NOT NULL", (user_id,))
+            extra = bank_split.extra_entries(cursor.fetchall())
+            for entry_type, sql in queries:
                 cursor.execute(sql, (user_id,))
-                row = cursor.fetchone()
-                if row:
-                    total += int((row[0] if not isinstance(row, dict) else list(row.values())[0]) or 0)
+                total += sum(1 for r in cursor.fetchall() or [] if (entry_type, str(r['id'])) not in extra)
     except Exception as e:
         log_exception(logger, TAG, f'user {user_id}: could not count pending entries: {e}')
     return total
@@ -1949,12 +1986,16 @@ def count_pending(user_id: int) -> int:
     import redis_manager
     if not redis_manager.is_user_hydrated(user_id):
         return _count_pending_db(user_id)
+    import bank_split
+    extra = bank_split.extra_entries(redis_manager.get_table_cache('linked_transactions', user_id))
     total = 0
-    for table in PENDING_TABLES:
+    for entry_type, table in ENTRY_TABLES.items():
+        if table not in PENDING_TABLES:
+            continue
         rows = redis_manager.get_table_cache(table, user_id)
         if rows is None:
             return _count_pending_db(user_id)
-        total += sum(1 for e in rows if _flag(e.get('pending')))
+        total += sum(1 for e in rows if _flag(e.get('pending')) and (entry_type, str(e.get('id'))) not in extra)
     return total
 
 

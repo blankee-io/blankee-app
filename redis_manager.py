@@ -3607,6 +3607,7 @@ def _flush_table_unlocked(table: str, user_id: int):
                         row.get('provider_created_date'),
                         row.get('matched_pending_id'),
                         _json_or_none(row.get('depleted_bucket')),
+                        _json_or_none(row.get('split_parts')),
                     ))
                 
                 cursor.executemany("""
@@ -3619,8 +3620,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                      enrichment_avg_amount, enrichment_first_payment_date, enrichment_last_payment_date,
                      enrichment_person, enrichment_transaction_type, enriched_at,
                      custom_category_suggestion, custom_category_id, custom_category_type, custom_category_confidence, custom_suggestion_at,
-                     provider_created_date, matched_pending_id, depleted_bucket)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     provider_created_date, matched_pending_id, depleted_bucket, split_parts)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON DUPLICATE KEY UPDATE
                         date = VALUES(date),
                         description = VALUES(description),
@@ -3658,7 +3659,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         custom_suggestion_at = VALUES(custom_suggestion_at),
                         provider_created_date = VALUES(provider_created_date),
                         matched_pending_id = VALUES(matched_pending_id),
-                        depleted_bucket = VALUES(depleted_bucket)
+                        depleted_bucket = VALUES(depleted_bucket),
+                        split_parts = VALUES(split_parts)
                 """, batch_data)
                 
                 conn.commit()
@@ -3681,18 +3683,21 @@ def _flush_table_unlocked(table: str, user_id: int):
                         row.get('category_id'),
                         row.get('category_type', 'expense'),
                         row.get('account_id'),
-                        row.get('times_confirmed', 1)
+                        row.get('times_confirmed', 1),
+                        _json_or_none(row.get('split_lines'))
                     ))
                 
                 cursor.executemany("""
                     INSERT INTO category_memory
-                    (user_id, merchant_id, description, category_id, category_type, account_id, times_confirmed)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    (user_id, merchant_id, description, category_id, category_type, account_id, times_confirmed,
+                     split_lines)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     ON DUPLICATE KEY UPDATE
                         merchant_id = COALESCE(VALUES(merchant_id), merchant_id),
                         category_id = VALUES(category_id),
                         account_id = VALUES(account_id),
-                        times_confirmed = VALUES(times_confirmed)
+                        times_confirmed = VALUES(times_confirmed),
+                        split_lines = VALUES(split_lines)
                 """, batch_data)
                 
                 conn.commit()

@@ -62,10 +62,10 @@ A user's lists live for `CACHE_TTL` (600s) from their last refresh - longer than
 | `linked_provider_profiles:v1:{user_id}` | STRING (JSON array) | Bank-provider profile reference (which provider, and its handle for this user) |
 | `linked_connections:v1:{user_id}` | STRING (JSON array) | Bank connections (institution, status) |
 | `linked_accounts:v1:{user_id}` | STRING (JSON array) | Individual linked bank accounts |
-| `linked_transactions:v1:{user_id}` | STRING (JSON array) | Imported bank transactions, with provider enrichment fields |
+| `linked_transactions:v1:{user_id}` | STRING (JSON array) | Imported bank transactions, with provider enrichment fields. `split_parts` lists the entries a split row became (bank_split.py) |
 | `bank_history:v1:{user_id}` | STRING (JSON object) | The last 87 days of posted bank transactions, for Suggested recurring only - never imported. Redis only, no MySQL table; read once (two requests), again when an account is added; TTL 120 days (bank_history.py) |
 | `bank_history_fetching:{user_id}` | STRING | Set while a background history fetch runs; TTL 600 s |
-| `category_memory:v1:{user_id}` | STRING (JSON array) | Category memory — maps merchant/description to budget categories |
+| `category_memory:v1:{user_id}` | STRING (JSON array) | Category memory — maps merchant/description to budget categories. `split_lines` is the split remembered for a merchant |
 | `bank_last_txn_date:v1:{user_id}` | STRING | Cached latest posted transaction date; also the entry-locking cutoff |
 
 ---

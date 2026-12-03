@@ -1301,6 +1301,12 @@
 
             updateNextWeekIndicator();
             document.getElementById('loading-screen').style.display = 'none';
+
+            // The entries the bank brought in can be split (script.js).
+            if (bank_sync_flags && window.bankSplitRows) {
+                window.bankSplitRows.symbol = currencySymbol;
+                window.bankSplitRows.decorate();
+            }
             
             // Update today banner after containers are created
             setTimeout(updateTodayBanner, 100);

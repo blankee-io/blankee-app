@@ -67,6 +67,8 @@ EXPECTED_COLUMNS = (
     ('device_tokens', 'relay_secret'),
     ('device_tokens', 'apns_environment'),
     ('linked_transactions', 'depleted_bucket'),
+    ('linked_transactions', 'split_parts'),
+    ('category_memory', 'split_lines'),
     ('bank_pulls', 'pull_date'),
     ('users', 'member_since'),
     ('users', 'setup_step'),

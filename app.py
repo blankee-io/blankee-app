@@ -18429,10 +18429,16 @@ def confirm_transaction():
     # page asks once the modal has gone.
     import recurring_drift
     drift = None
+    drifts = []
     if change and not change.get('removed'):
-        drift = recurring_drift.observe(current_user.id, change['table'], change['category_id'],
-                                        change['date'], change['amount'],
-                                        entry_id=change['entry_id'], transaction_id=str(transaction_id))
+        # A split's parts are each an occurrence of their own bill.
+        for part in change.get('parts') or [change]:
+            asked = recurring_drift.observe(current_user.id, part['table'], part['category_id'],
+                                            part['date'], part['amount'],
+                                            entry_id=part['entry_id'], transaction_id=str(transaction_id))
+            if asked:
+                drifts.append(asked)
+        drift = drifts[0] if drifts else None
 
     # The bell's count follows each confirmation, and goes at zero.
     remaining = bank_import.refresh_notification(current_user.id)
@@ -18444,8 +18450,67 @@ def confirm_transaction():
     # something dated yesterday since the morning, and then, measured
     # against the morning's stored figures, it "corrected" that entry away.
     return jsonify({'status': 'success', 'message': message, 'change': change,
-                    'remaining': remaining, 'note': '', 'drift': drift})
+                    'remaining': remaining, 'note': '', 'drift': drift, 'drifts': drifts})
 
+
+@app.route('/api/bank/split/<path:transaction_id>', methods=['GET'])
+@login_required
+def bank_split_editor(transaction_id):
+    """What the split editor needs for one bank row (bank_split.editor)."""
+    import bank_split
+    try:
+        ok, message, item = bank_split.editor(current_user.id, transaction_id)
+    except Exception as e:
+        log_exception(app.logger, 'BANK_SPLIT', f"user {current_user.id}: {e}")
+        return jsonify({'status': 'error', 'message': _client_error(e)}), 500
+    if not ok:
+        return jsonify({'status': 'error', 'message': message}), 400
+    return jsonify({'status': 'success', 'item': item})
+
+
+@app.route('/api/bank/linked-entries', methods=['GET'])
+@login_required
+def bank_linked_entries():
+    """Which entries the bank brought in, for the daily view's split button."""
+    import bank_split
+    return jsonify({'status': 'success', 'entries': bank_split.linked_entries(current_user.id)})
+
+
+@app.route('/bank/split-transaction', methods=['POST'])
+@login_required
+def bank_split_transaction():
+    """
+    File a bank row under several categories, or - with one line - put a
+    split row back as one entry. The work is in bank_split.split.
+    """
+    import bank_import
+    import bank_split
+    data = request.get_json(silent=True) or {}
+    transaction_id = data.get('transaction_id')
+    if not transaction_id:
+        return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
+    remember = data.get('remember')
+    try:
+        ok, message, result = bank_split.split(current_user.id, str(transaction_id), data.get('lines'),
+                                               rest=data.get('rest'),
+                                               remember=remember if isinstance(remember, bool) else None)
+    except Exception as e:
+        log_exception(app.logger, 'BANK_SPLIT', f"user {current_user.id}: {e}")
+        return jsonify({'status': 'error', 'message': _client_error(e)}), 500
+    if not ok:
+        return jsonify({'status': 'error', 'message': message}), 400
+
+    import recurring_drift
+    drifts = []
+    for part in result['confirmed']:
+        asked = recurring_drift.observe(current_user.id, part['table'], part['category_id'], part['date'],
+                                        part['amount'], entry_id=part['entry_id'],
+                                        transaction_id=str(transaction_id))
+        if asked:
+            drifts.append(asked)
+    remaining = bank_import.refresh_notification(current_user.id)
+    return jsonify({'status': 'success', 'message': message, 'changes': result['changes'],
+                    'remaining': remaining, 'drifts': drifts})
 
 
 @app.route('/api/recurring-mismatches', methods=['GET'])
@@ -22389,6 +22454,7 @@ def _suggested_transactions(user_id):
     as the import skips it.
     """
     import bank_history
+    import bank_split
     from bank_import import importable_accounts
     from bank_redis import get_linked_transactions, linked_account_kind, get_credit_account_for_linked_account
     accounts = importable_accounts(user_id)
@@ -22404,6 +22470,10 @@ def _suggested_transactions(user_id):
         if not tid or tid in seen or _flag_on(t, 'pending') or aid not in accounts:
             continue
         seen.add(tid)
+        if bank_split.parts_of(t):
+            # Several things in one charge: the sum is nobody's recurring
+            # amount, and its categories have recurring entries of their own.
+            continue
         outflow = (t.get('transaction_type') == 'expense')
         if aid in cards:
             if not outflow or cards[aid] is None:

@@ -2398,6 +2398,18 @@ function _bankItemHtml(item, symbol) {
         amount: Number(item.amount) || 0
     };
     var guessId = item.category_id == null ? "" : String(item.category_id);
+    // A charge split on arrival shows its lines instead of one category. The
+    // hidden id stays, naming the first: Confirm answers for all of them.
+    var parts = item.split || [];
+    var choose = parts.length
+        ? '<ul class="bucket-prompt-parts">' + parts.map(function (p) {
+              return '<li><span class="bucket-prompt-part-name">' + _bucketEscape(p.category_name) + '</span>' +
+                     '<span class="bucket-prompt-part-amount">' + symbol + Number(p.amount).toFixed(2) + '</span></li>';
+          }).join("") + '</ul>'
+        : '<div class="bucket-prompt-picker">' +
+            '<input type="text" class="bucket-prompt-category-input" placeholder="Type to search..."' +
+                ' autocomplete="off" aria-label="Category" value="' + _bucketEscape(item.category_name || "") + '">' +
+          '</div>';
     return "" +
       '<div class="bucket-prompt-item bucket-prompt-bank ' + tone + '" data-bank="1"' +
           ' data-entry-id="' + _bucketEscape(item.entry_id) + '"' +
@@ -2411,11 +2423,10 @@ function _bankItemHtml(item, symbol) {
         '<div class="bucket-prompt-meta">' + _bucketEscape(item.account_name) + ' · ' +
             _bucketEscape(item.date) + ' · <span class="bucket-prompt-source">' + source + '</span>' + note + '</div>' +
         '<div class="bucket-prompt-actions bucket-prompt-choose">' +
-          '<div class="bucket-prompt-picker">' +
-            '<input type="text" class="bucket-prompt-category-input" placeholder="Type to search..."' +
-                ' autocomplete="off" aria-label="Category" value="' + _bucketEscape(item.category_name || "") + '">' +
-            '<input type="hidden" class="bucket-prompt-category-id" value="' + _bucketEscape(guessId) + '">' +
-          '</div>' +
+          choose +
+          '<input type="hidden" class="bucket-prompt-category-id" value="' + _bucketEscape(guessId) + '">' +
+          '<button type="button" class="bucket-prompt-btn" data-action="split">' +
+              (parts.length ? 'Change split' : 'Split') + '</button>' +
           '<button type="button" class="bucket-prompt-btn bucket-prompt-yes" data-action="categorise">Confirm</button>' +
         '</div>' +
       '</div>';
@@ -2521,8 +2532,9 @@ function _bankRowCategoryId(row) {
     // it; text that happens to spell a category exactly counts as picking it.
     var input = row.querySelector(".bucket-prompt-category-input");
     var hidden = row.querySelector(".bucket-prompt-category-id");
-    if (!input || !hidden) { return null; }
+    if (!hidden) { return null; }
     if (hidden.value) { return hidden.value; }
+    if (!input) { return null; }
     var typed = input.value.trim().toLowerCase();
     if (!typed) { return null; }
     var hit = _bankRowInfo(row).choices.filter(function (c) {
@@ -2536,8 +2548,9 @@ function _bankRowCategoryId(row) {
 }
 
 function showBankCategoryDropdown(row, searchText) {
-    var input = row.querySelector(".bucket-prompt-category-input");
-    var hidden = row.querySelector(".bucket-prompt-category-id");
+    // A row of the prompt, or a line of the split editor (showSplitEditor).
+    var input = row.querySelector(".bucket-prompt-category-input, .split-line-category");
+    var hidden = row.querySelector(".bucket-prompt-category-id, .split-line-category-id");
     if (!input || !hidden) { return; }
     var info = _bankRowInfo(row);
     var cats = info.choices;
@@ -2564,6 +2577,7 @@ function showBankCategoryDropdown(row, searchText) {
         input.value = c.name;
         hidden.value = String(c.category_id);
         _bankDropdownHide();
+        if (typeof info.onPick === "function") { info.onPick(row, c); }
     }
     function add(c, isMatch, source) {
         var d = document.createElement("div");
@@ -2576,7 +2590,7 @@ function showBankCategoryDropdown(row, searchText) {
 
     if (guess) { add(guess, false, info.source); }
     matching.forEach(function (c) { add(c, true); });
-    if (typed && !exact) {
+    if (typed && !exact && !info.noCreate) {
         var create = document.createElement("div");
         create.className = "category-dropdown-item create-new-category";
         create.innerHTML = '<i class="fa-solid fa-plus"></i> Create "' + escapeHtml(typed) + '"';
@@ -2901,7 +2915,7 @@ function createBankRowCategory(row, name) {
 document.addEventListener("click", function (e) {
     if (!_bankDropdown) { return; }
     if (_bankDropdown.contains(e.target)) { return; }
-    if (e.target.closest && e.target.closest(".bucket-prompt-category-input")) { return; }
+    if (e.target.closest && e.target.closest(".bucket-prompt-category-input, .split-line-category")) { return; }
     _bankDropdownHide();
 });
 window.addEventListener("scroll", function (e) {
@@ -2932,14 +2946,14 @@ function categoriseBankRow(row, categoryId) {
             return false;
         }
         if (res.change) {
-            bucketPromptChanges.push(res.change);
+            (res.change.parts || [res.change]).forEach(function (c) { bucketPromptChanges.push(c); });
             // A forecast the guess had consumed is back on the page too.
             if (res.change.restored) { bucketPromptChanges.push(res.change.restored); }
             scheduleBucketRefresh();
         }
         // The last row answered: the balances were matched to the bank.
         if (res.note) { showToast(res.note, "info", 6000); }
-        if (res.drift) { queueDriftPrompt(res.drift); }
+        (res.drifts || (res.drift ? [res.drift] : [])).forEach(function (d) { queueDriftPrompt(d); });
         // The last one confirmed takes the bell's notification with it, and
         // so its unread dot (bank_import.refresh_notification).
         if (res.remaining === 0 && typeof refreshNotificationBadge === "function") { refreshNotificationBadge(); }
@@ -2950,6 +2964,353 @@ function categoriseBankRow(row, categoryId) {
         return false;
       });
 }
+
+/* ---- splitting a bank charge ----------------------------------------------
+
+   One charge for several things - rent and utilities in one - filed under a
+   category for each (bank_split.py). The same editor opens from a row of the
+   prompt, stacked over it, and from an entry on the daily view.
+
+   The lines add up to the bank's figure and always do: one of them takes
+   what the others leave, so its amount is worked out rather than typed. The
+   confirm button stays off until every line has a category and an amount
+   above zero.
+   -------------------------------------------------------------------------- */
+
+var _splitEditorOpen = false;
+
+function showSplitEditor(transactionId, symbol) {
+    // Resolves to whether something was saved. One at a time: a second press
+    // while the first is being fetched would open a second over it.
+    if (_splitEditorOpen) { return Promise.resolve(false); }
+    _splitEditorOpen = true;
+    return fetch("/api/bank/split/" + encodeURIComponent(transactionId), { headers: { "Accept": "application/json" } })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+            if (!res || res.status !== "success") {
+                showToast((res && res.message) || "Could not open the split.", "error");
+                return false;
+            }
+            return _splitEditorRound(res.item, symbol || "$", {
+                lines: res.item.lines, rest: res.item.rest, remember: true
+            });
+        })
+        .catch(function () {
+            showToast("Could not reach the server.", "error");
+            return false;
+        })
+        .then(function (saved) {
+            _splitEditorOpen = false;
+            return saved;
+        });
+}
+
+function _splitCents(value) {
+    var n = Math.round(Number(value) * 100);
+    return isFinite(n) ? n : 0;
+}
+
+function _splitLineHtml(key, line, symbol, name) {
+    return '<div class="split-line" data-transaction-id="' + _bucketEscape(key) + '">' +
+        '<div class="split-line-row">' +
+          '<div class="split-line-picker">' +
+            '<input type="text" class="split-line-category" placeholder="Category" autocomplete="off"' +
+                ' aria-label="Category" value="' + _bucketEscape(name || "") + '">' +
+            '<input type="hidden" class="split-line-category-id" value="' +
+                _bucketEscape(line.category_id == null ? "" : String(line.category_id)) + '">' +
+          '</div>' +
+          '<span class="split-line-symbol">' + symbol + '</span>' +
+          '<input type="number" class="split-line-amount" step="0.01" min="0" inputmode="decimal"' +
+              ' aria-label="Amount" value="' + (line.amount == null ? "" : Number(line.amount).toFixed(2)) + '">' +
+          '<button type="button" class="split-line-btn" data-split="remove" aria-label="Remove this line">' +
+              '<i class="fa-solid fa-xmark"></i></button>' +
+        '</div>' +
+        '<label class="split-line-rest"><input type="radio" name="split-rest" class="split-line-rest-input">' +
+            '<span>Takes the rest</span></label>' +
+        '<p class="split-line-note bucket-prompt-hidden"></p>' +
+      '</div>';
+}
+
+function _splitEditorRound(item, symbol, state) {
+    // One opening of the dialog. The answer is sent once it has closed; a
+    // refusal opens it again with the lines as they were.
+    var key = "split:" + item.transaction_id;
+    var byId = {};
+    (item.choices || []).forEach(function (c) { byId[String(c.category_id)] = c; });
+    var total = _splitCents(item.amount);
+    var answer = null;      // what the confirm button would send
+    var unsplit = false;
+
+    var merchant = item.merchant_name || item.description || "Bank transaction";
+    var body =
+        '<div class="split-editor">' +
+          '<div class="split-lines"></div>' +
+          '<div class="split-editor-foot">' +
+            '<button type="button" class="bucket-prompt-btn" data-split="add">' +
+                '<i class="fa-solid fa-plus"></i> Add a line</button>' +
+            '<span class="split-editor-left"></span>' +
+          '</div>' +
+          '<label class="split-editor-remember"><input type="checkbox" class="split-editor-remember-input"' +
+              (state.remember ? " checked" : "") + '><span>Split it this way next time</span></label>' +
+          (item.is_split
+            ? '<button type="button" class="split-editor-undo" data-split="undo">Put back as one entry</button>' : "") +
+        '</div>';
+
+    return showConfirmModal({
+        title: "Split this charge",
+        message: merchant + " · " + item.date + " · " + symbol + (total / 100).toFixed(2),
+        bodyHtml: body,
+        confirmText: "Save split",
+        stack: true,
+        beforeClose: function () { _bankDropdownHide(); },
+        onReady: function (bodyEl, close, confirmBtn) {
+            var root = bodyEl.querySelector(".split-editor");
+            var list = root.querySelector(".split-lines");
+            var left = root.querySelector(".split-editor-left");
+            var restPicked = state.rest != null;
+
+            function lineEls() { return Array.prototype.slice.call(list.querySelectorAll(".split-line")); }
+            function categoryOf(el) { return el.querySelector(".split-line-category-id").value; }
+            function restEl() {
+                return lineEls().filter(function (el) { return el.querySelector(".split-line-rest-input").checked; })[0] || null;
+            }
+
+            // Which line takes the rest, until the person says: the allowance,
+            // whose forecast is only an estimate, or the last line.
+            function defaultRest() {
+                if (restPicked && restEl()) { return; }
+                var els = lineEls();
+                var open = els.filter(function (el) {
+                    var c = byId[categoryOf(el)];
+                    return c && !c.bill;
+                });
+                var pick = open.length ? open[open.length - 1] : els[els.length - 1];
+                if (pick) { pick.querySelector(".split-line-rest-input").checked = true; }
+            }
+
+            function refresh() {
+                defaultRest();
+                var rest = restEl();
+                var spent = 0, complete = true, seen = {}, lines = [];
+                lineEls().forEach(function (el) {
+                    var amount = el.querySelector(".split-line-amount");
+                    var isRest = el === rest;
+                    amount.readOnly = isRest;
+                    el.classList.toggle("split-line-is-rest", isRest);
+                    if (!isRest) { spent += _splitCents(amount.value); }
+                });
+                lineEls().forEach(function (el) {
+                    var amount = el.querySelector(".split-line-amount");
+                    var note = el.querySelector(".split-line-note");
+                    if (el === rest) {
+                        var remaining = total - spent;
+                        amount.value = remaining > 0 ? (remaining / 100).toFixed(2) : "";
+                    }
+                    var id = categoryOf(el), cents = _splitCents(amount.value), c = byId[id];
+                    var text = "";
+                    if (id && seen[id]) { text = "Already on another line."; complete = false; }
+                    else if (c && c.settled) {
+                        text = "Already paid: " + symbol + Number(c.settled.amount).toFixed(2) + " on " +
+                            c.settled.date + ". This would count it twice.";
+                    }
+                    note.textContent = text;
+                    note.classList.toggle("bucket-prompt-hidden", !text);
+                    if (!id || cents <= 0) { complete = false; }
+                    seen[id] = true;
+                    lines.push({ category_id: id ? Number(id) : null, amount: cents > 0 ? cents / 100 : null });
+                });
+                var over = spent >= total;
+                left.textContent = !over ? ""
+                    : spent > total ? symbol + ((spent - total) / 100).toFixed(2) + " too much"
+                    : "Nothing is left for the last line";
+                left.classList.toggle("split-editor-over", over);
+                state.lines = lines;
+                state.rest = rest ? (categoryOf(rest) || null) : null;
+                state.remember = root.querySelector(".split-editor-remember-input").checked;
+                answer = complete && lines.length > 1 ? lines : null;
+                confirmBtn.disabled = !answer;
+            }
+
+            function addLine(line) {
+                var c = line.category_id == null ? null : byId[String(line.category_id)];
+                var holder = document.createElement("div");
+                holder.innerHTML = _splitLineHtml(key, line, symbol, c ? c.name : "");
+                var el = holder.firstChild;
+                list.appendChild(el);
+                if (state.rest != null && line.category_id != null &&
+                        String(state.rest) === String(line.category_id)) {
+                    el.querySelector(".split-line-rest-input").checked = true;
+                }
+                return el;
+            }
+
+            _bankRowChoices[key] = {
+                choices: (item.choices || []).slice(), symbol: symbol, entryType: item.entry_type,
+                creditAccountId: item.credit_account_id, guessId: null, source: null, amount: item.amount,
+                // A category made here would belong to a split not yet saved.
+                noCreate: true,
+                onPick: function (el, c) {
+                    // A bill brings its own figure; the rest works itself out.
+                    var amount = el.querySelector(".split-line-amount");
+                    if (c.forecast && c.forecast.amount != null && !amount.value && !amount.readOnly) {
+                        amount.value = Number(c.forecast.amount).toFixed(2);
+                    }
+                    refresh();
+                }
+            };
+
+            (state.lines || []).forEach(addLine);
+            while (lineEls().length < 2) { addLine({ category_id: null, amount: null }); }
+            refresh();
+
+            root.addEventListener("input", function (ev) {
+                var f = ev.target;
+                if (f.classList.contains("split-line-category")) {
+                    var el = f.closest(".split-line");
+                    el.querySelector(".split-line-category-id").value = "";
+                    showBankCategoryDropdown(el, f.value);
+                }
+                refresh();
+            });
+            root.addEventListener("change", function (ev) {
+                if (ev.target.classList.contains("split-line-rest-input")) { restPicked = true; }
+                refresh();
+            });
+            root.addEventListener("focusin", function (ev) {
+                var f = ev.target;
+                if (!f.classList.contains("split-line-category")) { return; }
+                try { f.setSelectionRange(0, f.value.length); } catch (e) { /* not a text field */ }
+                showBankCategoryDropdown(f.closest(".split-line"), "");
+            });
+            root.addEventListener("focusout", function (ev) {
+                // Left with something that is not a category: the typed name
+                // that spells one is that one, anything else is put back.
+                var f = ev.target;
+                if (!f.classList.contains("split-line-category")) { return; }
+                setTimeout(function () {
+                    var el = f.closest(".split-line");
+                    if (!el || !document.body.contains(el)) { return; }
+                    var hidden = el.querySelector(".split-line-category-id");
+                    if (hidden.value) { return; }
+                    var typed = f.value.trim().toLowerCase();
+                    var hit = typed && (item.choices || []).filter(function (c) {
+                        return String(c.name).toLowerCase() === typed; })[0];
+                    if (hit) { hidden.value = String(hit.category_id); f.value = hit.name; refresh(); }
+                }, 200);
+            });
+            root.addEventListener("keydown", function (ev) {
+                if (ev.key === "Escape" && _bankDropdown) {
+                    _bankDropdownHide();
+                    ev.stopPropagation();
+                }
+            });
+            root.addEventListener("click", function (ev) {
+                var btn = ev.target.closest("button[data-split]");
+                if (!btn) { return; }
+                var what = btn.getAttribute("data-split");
+                if (what === "add") {
+                    var el = addLine({ category_id: null, amount: null });
+                    refresh();
+                    el.querySelector(".split-line-category").focus();
+                } else if (what === "remove") {
+                    var gone = btn.closest(".split-line");
+                    if (lineEls().length <= 2) {
+                        showToast("A split needs two lines or more.", "info");
+                        return;
+                    }
+                    if (gone === restEl()) { restPicked = false; }
+                    gone.remove();
+                    refresh();
+                } else if (what === "undo") {
+                    unsplit = true;
+                    close(true);
+                }
+            });
+        }
+    }).then(function (ok) {
+        delete _bankRowChoices[key];
+        if (!ok) { return false; }
+        var lines = unsplit ? [{ category_id: Number(item.lines[0].category_id), amount: total / 100 }] : answer;
+        if (!lines) { return false; }
+        var payload = { transaction_id: item.transaction_id, lines: lines };
+        if (!unsplit) {
+            payload.rest = state.rest == null ? null : Number(state.rest);
+            payload.remember = !!state.remember;
+        }
+        return fetch("/bank/split-transaction", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        }).then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (!res || res.status !== "success") {
+                showToast((res && res.message) || "Could not save that.", "error");
+                return unsplit ? false : _splitEditorRound(item, symbol, state);
+            }
+            (res.changes || []).forEach(function (c) { bucketPromptChanges.push(c); });
+            scheduleBucketRefresh();
+            (res.drifts || []).forEach(function (d) { queueDriftPrompt(d); });
+            if (res.remaining === 0 && typeof refreshNotificationBadge === "function") { refreshNotificationBadge(); }
+            return true;
+          })
+          .catch(function () {
+            showToast("Could not reach the server.", "error");
+            return false;
+          });
+    });
+}
+
+/* The split button on the daily view: on every entry the bank brought in,
+   where a move button would be if the day were the person's. The page calls
+   decorate() after each drawing; which entries those are is asked once and
+   again after a split. */
+window.bankSplitRows = (function () {
+    var map = null, asking = null;
+    var kinds = [["income-cell-input", "income"], ["expense-cell-input", "expense"], ["ca-cell-input", "c_expense"]];
+
+    function load() {
+        if (!asking) {
+            asking = fetch("/api/bank/linked-entries", { headers: { "Accept": "application/json" }, cache: "no-store" })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (d) { map = (d && d.entries) || {}; asking = null; })
+                .catch(function () { asking = null; });
+        }
+        return asking;
+    }
+
+    function draw() {
+        if (!map) { return; }
+        kinds.forEach(function (kind) {
+            var known = map[kind[1]] || {};
+            document.querySelectorAll("input." + kind[0]).forEach(function (input) {
+                var row = input.closest(".dashboard-d-row");
+                var hit = known[String(input.getAttribute("data-entry-id"))];
+                if (!row || !hit || row.querySelector(".dashboard-d-split-btn")) { return; }
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "dashboard-d-split-btn" + (hit.parts > 1 ? " dashboard-d-split-on" : "");
+                btn.title = hit.parts > 1 ? "Part of a split bank charge" : "Split this bank charge";
+                btn.setAttribute("aria-label", btn.title);
+                btn.innerHTML = '<i class="fa-solid fa-scissors"></i>';
+                btn.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    showSplitEditor(hit.transaction_id, window.bankSplitRows.symbol).then(function (saved) {
+                        if (saved) { map = null; load(); }
+                    });
+                });
+                row.insertBefore(btn, row.firstChild);
+            });
+        });
+    }
+
+    return {
+        symbol: "$",
+        decorate: function () {
+            if (map) { draw(); return; }
+            load().then(draw);
+        }
+    };
+})();
 
 function fitBucketTitles(bodyEl) {
     // A long card-and-category name has to give way, not push the amount off
@@ -3336,6 +3697,19 @@ function showBucketPrompt(opts) {
                             }).then(function (ok) {
                                 row.classList.remove("bucket-prompt-busy");
                                 if (!ok) { return; }
+                                row.remove();
+                                if (!bodyEl.querySelector(".bucket-prompt-item")) {
+                                    bodyEl.__bucketClose(true);
+                                }
+                            });
+                            return;
+                        }
+
+                        if (action === "split") {
+                            _bankDropdownHide();
+                            showSplitEditor(row.getAttribute("data-transaction-id"),
+                                            _bankRowInfo(row).symbol).then(function (saved) {
+                                if (!saved) { return; }
                                 row.remove();
                                 if (!bodyEl.querySelector(".bucket-prompt-item")) {
                                     bodyEl.__bucketClose(true);
