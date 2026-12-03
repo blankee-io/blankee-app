@@ -1386,6 +1386,244 @@ body:has(#sideMenu) .nav-bar-container {
     }
 }
 
+/* ===== Search ==============================================================
+   A magnifying glass in the nav bar that opens into a field beside it, and a
+   dropdown of what it finds: the bell's panel with rows of its own
+   (nav.html, site_search.py). */
+.nav-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 40px;
+    border-radius: 20px;
+    transition: background-color 0.2s ease;
+}
+
+.nav-search.open {
+    background-color: var(--text-light);
+}
+
+.nav-search-btn {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background-color: transparent;
+    color: white;
+    font-size: 20px;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.nav-search-btn:hover {
+    background-color: var(--primary-hover);
+}
+
+.nav-search.open .nav-search-btn {
+    color: var(--secondary-dark);
+    font-size: 17px;
+}
+
+.nav-search.open .nav-search-btn:hover {
+    background-color: var(--secondary-lighter);
+}
+
+/* 16px, so iOS does not zoom the page into it. */
+.nav-search-input {
+    width: 0;
+    height: 40px;
+    padding: 0;
+    border: none;
+    outline: none;
+    background-color: transparent;
+    color: var(--text-dark);
+    font-family: inherit;
+    font-size: 16px;
+    opacity: 0;
+    transition: width 0.22s ease, padding 0.22s ease, opacity 0.15s ease;
+}
+
+.nav-search.open .nav-search-input {
+    width: 240px;
+    padding: 0 0 0 18px;
+    opacity: 1;
+}
+
+.search-dropdown {
+    display: none;
+    top: 50px;
+    width: 420px;
+    max-width: calc(100vw - 24px);
+    padding-top: 10px;
+    background-color: var(--text-light);
+}
+
+.search-dd-list {
+    max-height: min(560px, calc(100dvh - 90px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.search-dd-group + .search-dd-group {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--secondary-lighter);
+}
+
+.search-dd-heading {
+    display: block;
+    padding: 6px 20px 2px;
+    color: var(--secondary-dark);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.search-dd-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 20px;
+    color: var(--text-dark);
+    text-decoration: none;
+}
+
+.search-dd-item:hover,
+.search-dd-item.is-active {
+    background-color: var(--primary-lighter);
+}
+
+.search-dd-icon {
+    flex-shrink: 0;
+    width: 18px;
+    color: var(--secondary-dark);
+    font-size: 14px;
+    text-align: center;
+}
+
+.search-dd-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.search-dd-title {
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.search-dd-detail {
+    overflow: hidden;
+    color: var(--secondary-dark);
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.search-dd-amount {
+    flex-shrink: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.search-dd-item.is-income .search-dd-amount {
+    color: var(--primary);
+}
+
+.search-dd-item.is-expense .search-dd-amount {
+    color: var(--accent);
+}
+
+.search-dd-more,
+.search-dd-more-note {
+    display: block;
+    width: 100%;
+    padding: 6px 20px 6px 50px;
+    border: none;
+    background: none;
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    text-align: left;
+}
+
+.search-dd-more {
+    cursor: pointer;
+}
+
+.search-dd-more:hover {
+    text-decoration: underline;
+}
+
+.search-dd-more-note {
+    color: var(--secondary-dark);
+}
+
+/* Where a result lands, lit for a moment. An outline rather than a colour:
+   rows are striped in several, and the light has to show on all of them. */
+.search-landing {
+    border-radius: 4px;
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+    animation: search-landing 0.9s ease-in-out 3;
+}
+
+@keyframes search-landing {
+    0%, 100% { outline-color: var(--accent); }
+    50%      { outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .search-landing {
+        animation: none;
+    }
+}
+
+/* The narrowest phones: with entries waiting there are four of these beside
+   the logo, and room for them only closer together. */
+@media (max-width: 374px) {
+    .nav-right-content {
+        gap: 4px;
+    }
+}
+
+/* On a phone the field takes the whole bar, over the logo and the icons, and
+   the results the width of the screen under it. */
+@media (max-width: 600px) {
+    .nav-search.open {
+        position: absolute;
+        right: 10px;
+        left: 10px;
+        z-index: 2;
+    }
+
+    .nav-search.open .nav-search-input {
+        flex: 1 1 auto;
+        width: auto;
+        min-width: 0;
+    }
+
+    .search-dropdown {
+        position: fixed;
+        top: 58px;
+        right: 12px;
+        left: 12px;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+    }
+}
+
 /* The menu's icons name their own face - fa-light - so the weight comes from
    Font Awesome rather than from here: Light where Pro is installed, and
    whatever fa-pro-fallback.css maps .fa-light onto where it is not, which is

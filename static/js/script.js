@@ -5515,6 +5515,59 @@ window.recurringGroups = (function () {
     return { attach: attach, members: members, paint: paint };
 })();
 
+// LANDING FROM A SEARCH ---------------------------------------------------
+// A result in the nav bar's search (site_search.py) links to the page that
+// shows it, and the page lands on it: ?find=<name> in a list, which is
+// searched for the name where it can be and scrolled to; ?focus=<id> for a
+// section, or notification:<id>. The day view has its own (?date=&find=).
+// Taken out of the address once used, so a reload does not land again.
+window.searchLanding = (function () {
+    var params = new URLSearchParams(window.location.search);
+    var done = false;
+
+    function flash(el) {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('search-landing');
+        setTimeout(function () { el.classList.remove('search-landing'); }, 2600);
+    }
+
+    window.addEventListener('load', function () {
+        if (window.location.pathname === '/dashboard_d') { return; }
+        var find = (params.get('find') || '').trim(), focus = params.get('focus') || '';
+        if (!find && !focus) { return; }
+        setTimeout(function () {
+            var el = null;
+            if (focus) {
+                var note = /^notification:(\d+)$/.exec(focus);
+                el = note ? document.querySelector('[data-notification-id="' + note[1] + '"]')
+                          : document.getElementById(focus);
+            } else if (!done) {
+                var wanted = find.toLowerCase();
+                var same = function (text) { return (text || '').trim().toLowerCase() === wanted; };
+                el = Array.prototype.find.call(document.querySelectorAll('[data-name]'), function (n) {
+                    return same(n.getAttribute('data-name')); });
+                el = el || Array.prototype.find.call(document.querySelectorAll('.main-container td, .main-container .bundle-name'),
+                    function (n) { return same(n.textContent); });
+                el = el && (el.closest('tr') || el);
+            }
+            if (el) { flash(el); }
+            ['find', 'focus', 'account', 'bundle'].forEach(function (k) { params.delete(k); });
+            var rest = params.toString();
+            history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+        }, 350);
+    });
+
+    return {
+        find: function () { return (params.get('find') || '').trim(); },
+        account: function () { return params.get('account') || ''; },
+        flash: function (el) {
+            if (done) { return; }
+            done = true;
+            setTimeout(function () { flash(el); }, 350);
+        }
+    };
+})();
+
 window.recurringSearch = (function () {
 
     // Striped by category, not by row. A scheduled price change is a row of
@@ -5662,6 +5715,26 @@ window.recurringSearch = (function () {
         // Up front too, for the striping: nothing is filtered yet, but a
         // category and its price changes have to share a colour from the start.
         apply();
+
+        // ?find=<name>, from the nav bar's search or a toast's Show: the list
+        // that holds it is searched for it, and scrolled to it. A page with a
+        // list for each card says which with ?account=.
+        var wanted = searchLanding.find().toLowerCase();
+        var account = searchLanding.account();
+        if (wanted && (!account || opts.input.slice(-account.length - 1) === '-' + account)) {
+            var hit = Array.prototype.find.call(tbody.querySelectorAll('tr'), function (row) {
+                if (row.classList.contains(headerClass)) {
+                    var el = row.querySelector(groupNameSelector);
+                    return !!el && el.textContent.trim().toLowerCase() === wanted;
+                }
+                return nameOf(row) === wanted;
+            });
+            if (hit) {
+                input.value = searchLanding.find();
+                apply();
+                searchLanding.flash(hit);
+            }
+        }
     }
 
     return { attach: attach };

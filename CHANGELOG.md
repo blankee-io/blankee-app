@@ -8,6 +8,23 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.75.0 — 2026-12-03
+
+### Added
+
+- **Search, in the nav bar.** A magnifying glass, leftmost of the icons on
+  the right, that opens into a field. It looks through entries and what is
+  planned, categories and groups, recurring entries, credit and bank
+  accounts, bundles, jobs, notifications, pages and settings - by name, by
+  what the bank called it, by amount or by date, in any order ("rent dec",
+  "wayfair 1814"). An entry shows its date and opens the day view on its
+  own row, lit for a moment; anything else opens its page, on it.
+
+### Changed
+
+- The day view shows a card that has nothing on it when a search result is
+  one of its entries.
+
 ## 1.74.0 — 2026-12-03
 
 ### Added

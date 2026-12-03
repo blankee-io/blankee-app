@@ -1810,6 +1810,17 @@
             const yearParam = url.searchParams.get("year");
             const monthParam = url.searchParams.get("month");
             const dayParam = url.searchParams.get("day");
+            // Which of the day's entries a search result meant: its kind and
+            // category, and the amount for a day with two of them.
+            const findParam = /^(income|expense|c_expense):(-?\d+)$/.exec(url.searchParams.get("find") || '');
+            const findAmount = parseFloat(url.searchParams.get("amount") || '');
+            if (findParam && findParam[1] === 'c_expense') {
+                // A card with nothing on it is left out of the days, and the
+                // entry looked for may be one it was used for long ago.
+                const cat = c_expense_categories.find(c => String(c.id) === findParam[2]);
+                const at = cat ? dormant_credit_ids.findIndex(id => Number(id) === Number(cat.account_id)) : -1;
+                if (at !== -1) { dormant_credit_ids.splice(at, 1); }
+            }
 
             // The Friday that closes (or, in goofy mode, opens) the week a day
             // belongs to - what storeLastViewedFriday and calculateWeek expect.
@@ -1884,7 +1895,26 @@
             const scrollToDate = sessionStorage.getItem('scrollToDate');
             if (scrollToDate) {
                 sessionStorage.removeItem('scrollToDate');
-                const findDay = () => document.querySelector(`.dashboard-d-date-container[data-date="${scrollToDate}"]`);
+                const findEntry = () => {
+                    if (!findParam) { return null; }
+                    const cls = { income: 'income', expense: 'expense', c_expense: 'ca' }[findParam[1]];
+                    const inputs = Array.from(document.querySelectorAll(
+                        `.dashboard-d-row[data-date="${scrollToDate}"] input.${cls}-cell-input[data-category-id="${findParam[2]}"]`));
+                    const worth = (i) => Math.abs(parseFloat(i.value.replace(/[^0-9.]/g, '')));
+                    const hit = inputs.find((i) => Math.abs(worth(i) - Math.abs(findAmount)) < 0.005) || inputs[0];
+                    return hit ? hit.closest('.dashboard-d-row') : null;
+                };
+                const findDay = () => findEntry() ||
+                    document.querySelector(`.dashboard-d-date-container[data-date="${scrollToDate}"]`);
+                // Lit by class, and put back on the row if the week redraws.
+                const lightUntil = Date.now() + 3600;
+                const light = () => {
+                    const row = findEntry();
+                    if (!row) { return; }
+                    if (Date.now() < lightUntil) { row.classList.add('search-landing'); setTimeout(light, 250); }
+                    else { row.classList.remove('search-landing'); }
+                };
+                setTimeout(light, 500);
                 // The week redraws its cards once more as the page settles, and
                 // a smooth scroll in flight when that happens is dropped - the
                 // page stayed at the top, the day out of sight. So after the
@@ -1914,6 +1944,7 @@
                     const dateContainer = findDay();
                     if (dateContainer) {
                         dateContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        if (dateContainer === findEntry()) { return; }
                         // Optionally highlight the date briefly
                         dateContainer.style.transition = 'background-color 0.5s ease';
                         const originalBg = dateContainer.style.backgroundColor;

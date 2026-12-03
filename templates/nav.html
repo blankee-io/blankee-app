@@ -51,6 +51,24 @@
                sibling app gets its own, or none. The picture and its dropdown
                are the one part of this bar every app shares. #}
             {% if current_app_id == 'blankee' %}
+            <!-- Search: a magnifying glass until it is pressed, then a field
+                 beside it, with what it finds in a dropdown like the bell's
+                 (site_search.py). Leftmost, so it opens into the bar's empty
+                 middle and moves nothing else. -->
+            <div class="nav-search" id="navSearch" role="search">
+                <input type="text" class="nav-search-input" id="navSearchInput" placeholder="Search" maxlength="80"
+                       autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" tabindex="-1"
+                       role="combobox" aria-label="Search Blankee" aria-autocomplete="list"
+                       aria-expanded="false" aria-controls="navSearchList">
+                <button type="button" class="nav-search-btn" id="navSearchBtn" title="Search"
+                        aria-label="Search" aria-expanded="false" aria-controls="navSearchInput">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                </button>
+                <div id="navSearchPanel" class="dropdown-content search-dropdown">
+                    <div class="search-dd-list" id="navSearchList" role="listbox" aria-label="Search results"></div>
+                </div>
+            </div>
+
             <!-- Entries waiting to be confirmed. Rendered here rather than
                  created by script so it sits in the nav row with the other
                  icons; script.js finds it by id and only shows it once the
@@ -307,6 +325,9 @@
         // handle they close each other by.
         var profilePanel = (profile && dropdown) ? growPanel(dropdown) : null;
         var notificationsPanel = (bell && bellPanel) ? growPanel(bellPanel) : null;
+        var searchBox = document.getElementById('navSearch');
+        var searchPanelEl = document.getElementById('navSearchPanel');
+        var searchPanel = (searchBox && searchPanelEl) ? growPanel(searchPanelEl) : null;
         function closeNavPanels(except) {
             panels.forEach(function (p) { if (p !== except) { p.set(false); } });
         }
@@ -429,6 +450,187 @@
                 },
                 isOpen: function () { return notificationsPanel.isOpen(); }
             };
+        }
+
+        // ── Search ───────────────────────────────────────────────────────
+        // The field opens beside the glass; the panel opens once there is
+        // something to say. What was typed stays while the field is open, and
+        // goes when it closes. An answer to a query since replaced is dropped.
+        if (searchPanel) {
+            var searchInput = document.getElementById('navSearchInput');
+            var searchBtn = document.getElementById('navSearchBtn');
+            var searchList = document.getElementById('navSearchList');
+            var searchTimer = null, searchSeq = 0, searchAt = -1;
+            var searchShown = '';   // the query the list is the answer to
+
+            var searchRows = function () { return Array.prototype.slice.call(searchList.querySelectorAll('.search-dd-item')); };
+            var markRow = function (index) {
+                var rows = searchRows();
+                searchAt = rows.length ? Math.max(-1, Math.min(index, rows.length - 1)) : -1;
+                rows.forEach(function (row, i) {
+                    row.classList.toggle('is-active', i === searchAt);
+                    row.setAttribute('aria-selected', i === searchAt ? 'true' : 'false');
+                });
+                if (searchAt >= 0) {
+                    searchInput.setAttribute('aria-activedescendant', rows[searchAt].id);
+                    rows[searchAt].scrollIntoView({ block: 'nearest' });
+                } else {
+                    searchInput.removeAttribute('aria-activedescendant');
+                }
+            };
+            var showResults = function (open) {
+                searchInput.setAttribute('aria-expanded', open ? 'true' : 'false');
+                searchPanel.set(open);
+            };
+            var searchSays = function (text) {
+                searchList.innerHTML = '';
+                searchAt = -1;
+                var p = document.createElement('div');
+                p.className = 'notif-dd-empty';
+                p.textContent = text;
+                searchList.appendChild(p);
+                showResults(true);
+            };
+            var span = function (cls, text) {
+                var el = document.createElement('span');
+                el.className = cls;
+                el.textContent = text;
+                return el;
+            };
+            var searchItem = function (item) {
+                var row = document.createElement('a');
+                row.className = 'search-dd-item' + (item.tone ? ' is-' + item.tone : '');
+                row.href = item.url;
+                row.setAttribute('role', 'option');
+                row.tabIndex = -1;
+                var icon = document.createElement('i');
+                icon.className = 'fa-solid ' + item.icon + ' search-dd-icon';
+                var body = span('search-dd-body', '');
+                body.appendChild(span('search-dd-title', item.title));
+                var under = [item.date, item.detail].filter(Boolean).join(' · ');
+                if (under) { body.appendChild(span('search-dd-detail', under)); }
+                row.appendChild(icon);
+                row.appendChild(body);
+                if (item.amount) { row.appendChild(span('search-dd-amount', item.amount)); }
+                return row;
+            };
+            var numberRows = function () {
+                searchRows().forEach(function (row, i) { row.id = 'navSearchItem' + i; });
+            };
+            var fillGroup = function (holder, group, query) {
+                holder.innerHTML = '';
+                holder.appendChild(span('search-dd-heading', group.title));
+                group.items.forEach(function (item) { holder.appendChild(searchItem(item)); });
+                if (group.total > group.items.length) {
+                    var rest = group.total - group.items.length;
+                    if (group.items.length >= 100) {
+                        holder.appendChild(span('search-dd-more-note', rest + ' more. Add a word to narrow it down.'));
+                    } else {
+                        var more = document.createElement('button');
+                        more.type = 'button';
+                        more.className = 'search-dd-more';
+                        more.textContent = 'Show ' + rest + ' more';
+                        more.addEventListener('click', function () {
+                            more.disabled = true;
+                            ask(query, group.key).then(function (d) {
+                                if (query !== searchInput.value.trim()) { return; }
+                                var whole = d && d.groups && d.groups[0];
+                                if (!whole) { more.disabled = false; return; }
+                                var kept = searchList.scrollTop;
+                                fillGroup(holder, whole, query);
+                                numberRows();
+                                markRow(-1);
+                                searchList.scrollTop = kept;
+                                searchInput.focus();
+                            });
+                        });
+                        holder.appendChild(more);
+                    }
+                }
+            };
+            var ask = function (query, more) {
+                return fetch('/api/search', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ q: query, more: more || '' })
+                }).then(function (r) { return r.ok ? r.json() : null; })
+                  .catch(function () { return null; });
+            };
+            var runSearch = function () {
+                var query = searchInput.value.trim();
+                var mine = ++searchSeq;
+                if (query.length < 2) { searchList.innerHTML = ''; searchAt = -1; showResults(false); return; }
+                ask(query).then(function (d) {
+                    if (mine !== searchSeq || !searchBox.classList.contains('open')) { return; }
+                    if (!d || d.status !== 'success') { searchSays('Could not search just now.'); return; }
+                    if (!d.groups.length) { searchSays('Nothing found for “' + query + '”.'); return; }
+                    searchList.innerHTML = '';
+                    d.groups.forEach(function (group) {
+                        var holder = document.createElement('div');
+                        holder.className = 'search-dd-group';
+                        fillGroup(holder, group, query);
+                        searchList.appendChild(holder);
+                    });
+                    numberRows();
+                    searchShown = query;
+                    searchList.scrollTop = 0;
+                    markRow(-1);
+                    showResults(true);
+                });
+            };
+            var setSearch = function (open) {
+                if (open === searchBox.classList.contains('open')) { return; }
+                searchBox.classList.toggle('open', open);
+                searchInput.tabIndex = open ? 0 : -1;
+                searchBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                searchBtn.title = open ? 'Close search' : 'Search';
+                searchBtn.setAttribute('aria-label', searchBtn.title);
+                searchBtn.firstElementChild.className = 'fa-solid ' + (open ? 'fa-xmark' : 'fa-magnifying-glass');
+                clearTimeout(searchTimer);
+                searchSeq++;
+                if (open) {
+                    if (window.blankeeSideMenu) { window.blankeeSideMenu.close(); }
+                    closeNavPanels(searchPanel);
+                    searchInput.focus();
+                } else {
+                    showResults(false);
+                    searchInput.value = '';
+                    searchInput.blur();
+                }
+            };
+
+            searchBtn.addEventListener('click', function () { setSearch(!searchBox.classList.contains('open')); });
+            searchBox.addEventListener('click', function (event) { event.stopPropagation(); });
+            searchInput.addEventListener('focus', function () {
+                closeNavPanels(searchPanel);
+                if (searchList.children.length && searchInput.value.trim().length >= 2) { showResults(true); }
+            });
+            searchInput.addEventListener('input', function () {
+                clearTimeout(searchTimer);
+                searchSeq++;
+                searchTimer = setTimeout(runSearch, 180);
+            });
+            searchInput.addEventListener('keydown', function (event) {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    markRow(searchAt + (event.key === 'ArrowDown' ? 1 : -1));
+                } else if (event.key === 'Enter') {
+                    event.preventDefault();
+                    // The one marked, or the first. Not while a new answer is
+                    // on its way: the first is then the first of the old one.
+                    var rows = searchRows();
+                    var row = rows[searchAt >= 0 ? searchAt : 0];
+                    if (row && searchPanel.isOpen() && searchShown === searchInput.value.trim()) { row.click(); }
+                } else if (event.key === 'Escape') {
+                    event.stopPropagation();
+                    setSearch(false);
+                    searchBtn.focus();
+                }
+                // The pages' own shortcuts - the day view's arrows - are not
+                // for what is typed here.
+                event.stopPropagation();
+            });
+            window.addEventListener('click', function () { setSearch(false); });
         }
 
         // Close any panel when clicking outside it, or on Escape.

@@ -18453,6 +18453,32 @@ def confirm_transaction():
                     'remaining': remaining, 'note': '', 'drift': drift, 'drifts': drifts})
 
 
+@app.route('/api/search', methods=['POST'])
+@login_required
+def api_search():
+    """
+    The nav bar's search (site_search.py). Writes nothing - skip_paths in
+    middleware.py - and is a POST so that what is looked for stays out of a
+    web server's access log.
+    """
+    import site_search
+    from bank_redis import get_user_linked_account_flags
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    user_id = current_user.id
+    try:
+        flags = get_user_linked_account_flags(user_id) or {}
+    except Exception:
+        flags = {}
+    try:
+        found = site_search.search(user_id, str(data.get('q') or ''), more=str(data.get('more') or ''),
+                                   has_bank=bool(flags.get('has_checking') or flags.get('linked_credit_ids')))
+    except Exception as e:
+        log_exception(app.logger, 'SEARCH', f"user {user_id}: {e}")
+        return jsonify({'status': 'error', 'message': _client_error(e)}), 500
+    return jsonify(dict(found, status='success'))
+
+
 @app.route('/api/bank/split', methods=['GET'])
 @login_required
 def bank_split_editor():
@@ -24565,8 +24591,13 @@ def bundles():
     # Determine selected bundle
     selected_bundle = None
     if bundles_list:
+        # By name from a search: a bundle just made has a temporary id.
+        bundle_name = (request.args.get('bundle') or '').strip().lower()
         if bundle_id:
             selected_bundle = next((bundle for bundle in bundles_list if int(bundle['id']) == bundle_id), bundles_list[0])
+        elif bundle_name:
+            selected_bundle = next((bundle for bundle in bundles_list
+                                    if (bundle.get('name') or '').strip().lower() == bundle_name), bundles_list[0])
         else:
             selected_bundle = bundles_list[0]
 

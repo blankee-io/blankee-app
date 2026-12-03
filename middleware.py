@@ -253,6 +253,7 @@ def init_redis_middleware(app):
             # checks and previews that read only
             '/check_username', '/api/recurring-occurrences', '/verify_current_password',
             '/api/pay-preview', '/api/payment-plan-preview/', '/api/bank/split/suggest',
+            '/api/search',
             '/ai/test', '/bank/analyze-transactions-for-categories',
             # per-browser bookkeeping a page does as it loads
             '/api/user/timezone', '/api/tutorial/', '/api/notifications/register',

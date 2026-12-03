@@ -1626,23 +1626,8 @@
                 });
             });
 
-            // ?find=<name> - where Show on the AI's "put it in" toast lands:
-            // the list that holds it is searched for it, and it is scrolled to.
-            var find = (new URLSearchParams(location.search).get('find') || '').trim();
-            if (find) {
-                var wanted = find.toLowerCase();
-                ['income', 'expense'].forEach(function (type) {
-                    var rows = document.querySelectorAll('#' + type + '-groups-body .category-name');
-                    var hit = Array.prototype.find.call(rows, function (el) {
-                        return el.textContent.trim().toLowerCase() === wanted;
-                    });
-                    if (!hit) { return; }
-                    var input = document.getElementById(type + '-manage-search');
-                    input.value = find;
-                    input.dispatchEvent(new Event('input'));
-                    hit.closest('tr').scrollIntoView({ block: 'center' });
-                });
-            }
+            // ?find=<name> - where Show on the AI's "put it in" toast and the
+            // nav bar's search land - is recurringSearch's own (script.js).
         });
 
 
