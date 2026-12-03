@@ -3079,39 +3079,39 @@ def add_one_year_of_ca_months(user_id):
         cursor = conn.cursor()
         cursor.execute("SELECT id FROM credit_accounts WHERE user_id = %s", (user_id,))
         account_ids = [row[0] for row in cursor.fetchall()]
-    for account_id in account_ids:
-        cursor.execute("SELECT MAX(date) FROM c_a_balances_m WHERE account_id = %s", (account_id,))
-        last_month = cursor.fetchone()[0]
-        if last_month is None:
-            last_month = _user_today_for(user_id).replace(day=1)
-        if isinstance(last_month, datetime):
-            last_month = last_month.date()
-        year = last_month.year
-        month = last_month.month
-        if month == 12:
-            year += 1
-            month = 1
-        else:
-            month += 1
-        start_month = date(year, month, 1)
-        end_month = date(start_month.year + 1, 12, 31)
-        max_end_date = date(_user_today_for(user_id).year + 3, 12, 31)
-        end_month = min(end_month, max_end_date)
-        current_month = start_month
-        while current_month <= end_month:
-            last_day = calendar.monthrange(current_month.year, current_month.month)[1]
-            last_date = date(current_month.year, current_month.month, last_day)
-            if last_date > max_end_date:
-                last_date = max_end_date
-            cursor.execute("""
-                INSERT INTO c_a_balances_m (account_id, date, total_expenses, balance)
-                VALUES (%s, %s, 0.00, 0.00)
-            """, (account_id, last_date))
-            if current_month.month == 12:
-                current_month = date(current_month.year + 1, 1, 1)
+        for account_id in account_ids:
+            cursor.execute("SELECT MAX(date) FROM c_a_balances_m WHERE account_id = %s", (account_id,))
+            last_month = cursor.fetchone()[0]
+            if last_month is None:
+                last_month = _user_today_for(user_id).replace(day=1)
+            if isinstance(last_month, datetime):
+                last_month = last_month.date()
+            year = last_month.year
+            month = last_month.month
+            if month == 12:
+                year += 1
+                month = 1
             else:
-                current_month = date(current_month.year, current_month.month + 1, 1)
-    
+                month += 1
+            start_month = date(year, month, 1)
+            end_month = date(start_month.year + 1, 12, 31)
+            max_end_date = date(_user_today_for(user_id).year + 3, 12, 31)
+            end_month = min(end_month, max_end_date)
+            current_month = start_month
+            while current_month <= end_month:
+                last_day = calendar.monthrange(current_month.year, current_month.month)[1]
+                last_date = date(current_month.year, current_month.month, last_day)
+                if last_date > max_end_date:
+                    last_date = max_end_date
+                cursor.execute("""
+                    INSERT INTO c_a_balances_m (account_id, date, total_expenses, balance)
+                    VALUES (%s, %s, 0.00, 0.00)
+                """, (account_id, last_date))
+                if current_month.month == 12:
+                    current_month = date(current_month.year + 1, 1, 1)
+                else:
+                    current_month = date(current_month.year, current_month.month + 1, 1)
+
         cursor.close()
         conn.commit()
 

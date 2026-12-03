@@ -45,6 +45,10 @@ this file; the admin console links to it, it does not read it.
   week's entries as one sum, so a category changed in the prompt stayed
   where it was until the page was reloaded. They now reload by themselves
   once no dialog is open and nothing is being saved.
+- **Signing in after the new year, with a credit card.** Extending the
+  cards' monthly balances used a connection it had already closed, so
+  sign-in answered with an error, every time, and the months were never
+  added.
 
 ## 1.72.6 — 2026-11-25
 
