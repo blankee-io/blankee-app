@@ -3105,9 +3105,17 @@ function _splitEditorRound(item, symbol, state) {
                 defaultRest();
                 var rest = restEl();
                 if (lastRest && lastRest !== rest && list.contains(lastRest)) {
-                    // Its amount was worked out, not typed, and goes with the
-                    // role: left behind it would count as money spoken for.
-                    lastRest.querySelector(".split-line-amount").value = planned(lastRest);
+                    var itsAmount = lastRest.querySelector(".split-line-amount");
+                    if (restPicked) {
+                        // The person moved it: that says who takes any
+                        // difference from here on, and moves no money now.
+                        if (itsAmount.value) { lastRest.dataset.typed = "1"; }
+                    } else {
+                        // It moved by itself as categories were chosen. The
+                        // amount was only ever what was left, and left behind
+                        // it would count as money spoken for.
+                        itsAmount.value = planned(lastRest);
+                    }
                 }
                 lastRest = rest;
                 var spent = 0, complete = true, seen = {}, lines = [];

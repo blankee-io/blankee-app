@@ -8,6 +8,15 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.73.1 — 2026-12-03
+
+### Fixed
+
+- **Choosing the line that takes the rest no longer moves money.** On a
+  split already saved, or with an amount typed, moving "Takes the rest" to
+  another line put the whole charge on it. The amounts now stay as they
+  are; the choice only says which line takes any difference from then on.
+
 ## 1.73.0 — 2026-12-03
 
 ### Added
