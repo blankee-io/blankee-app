@@ -1710,7 +1710,7 @@
             const chevronClass = state === 'collapsed' ? 'fa-chevron-right' : 'fa-chevron-down';
 
             td.innerHTML = `<span class="group-toggle" data-group-id="${group.id}" data-type="${type}">` +
-                `<i class="fa-solid ${chevronClass} group-chevron"></i> ${group.name}</span>`;
+                `<i class="fa-solid ${chevronClass} group-chevron"></i> ${escapeHtml(group.name)}</span>`;
             tr.appendChild(td);
             return tr;
         }
@@ -4874,7 +4874,7 @@
                                     }
                                 }
                                 // Insert icon and a space after it before the name
-                                categorySpan.innerHTML = iconHtml + ' ' + newCategoryName;
+                                categorySpan.innerHTML = iconHtml + ' ' + escapeHtml(newCategoryName);
 
                                 // Update rename button data-category-name
                                 const row = categorySpan.closest('tr');
@@ -4898,7 +4898,7 @@
                                                 if (nameSpan) {
                                                     const existingIcon = nameSpan.querySelector('.category-icon');
                                                     const iconHtml = existingIcon ? existingIcon.outerHTML : '<i class="fa-regular fa-folder category-icon"></i>';
-                                                    nameSpan.innerHTML = iconHtml + ' ' + newCategoryName;
+                                                    nameSpan.innerHTML = iconHtml + ' ' + escapeHtml(newCategoryName);
                                                 }
                                                 // Update rename button data attribute
                                                 const renameBtn = row.querySelector('.rename-category-btn.ca');
@@ -4920,7 +4920,7 @@
                             if (originalName) {
                                 const existingIcon = categorySpan.querySelector('.category-icon');
                                 const iconHtml = existingIcon ? existingIcon.outerHTML : '';
-                                categorySpan.innerHTML = iconHtml + ' ' + originalName;
+                                categorySpan.innerHTML = iconHtml + ' ' + escapeHtml(originalName);
                             }
                         }
                     }

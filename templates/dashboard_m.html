@@ -500,7 +500,7 @@
                             initials = 'CA';
                         }
                         const maskDisplay = account.mask ? account.mask.slice(-4) : '';
-                        caAccountDivider.innerHTML = `<span class="dashboard-m-ca-account-text">${initials}${maskDisplay}</span>`;
+                        caAccountDivider.innerHTML = `<span class="dashboard-m-ca-account-text">${escapeHtml(initials)}${maskDisplay}</span>`;
                         mainSectionsWrapper.appendChild(caAccountDivider);
 
                         const caBalance = ca_balances_d.find(item => {

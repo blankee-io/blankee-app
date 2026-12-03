@@ -546,7 +546,7 @@
                     $input = $('<select>').addClass('bundle-item-edit-input bundle-item-account-select');
                     $input.append($('<option>').val('Blankee').text('Blankee'));
                     {% for account in credit_accounts %}
-                        $input.append($('<option>').val('{{ account.name|e }}').text('{{ account.name|e }}'));
+                        $input.append($('<option>').val({{ account.name|tojson }}).text({{ account.name|tojson }}));
                     {% endfor %}
                     if (inputValue === "deleted account") {
                         $input.val('Blankee');

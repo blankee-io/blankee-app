@@ -1904,7 +1904,7 @@
                     const wasTotal = removedEntries.reduce(function (n, e) { return n + e.amount; }, 0);
 
                     const replacedLine = removedEntries.length + ' occurrence'
-                        + (removedEntries.length === 1 ? '' : 's') + ' of ' + categoryName
+                        + (removedEntries.length === 1 ? '' : 's') + ' of ' + escapeHtml(categoryName)
                         + ' worth ' + formatCurrency(wasTotal) + ' replaced by '
                         + addedDates.length + ' of ' + formatCurrency(form.amount)
                         + ', from ' + formatDateWithYear(effective);
@@ -2613,7 +2613,7 @@
                 section.innerHTML = `
                     <div class="summary-section-header ca-graph-header">
                         <i class="fa-solid fa-credit-card"></i>
-                        <span>${account.name}</span>
+                        <span>${escapeHtml(account.name)}</span>
                         <span id="${trendId}" class="trend-indicator"></span>
                     </div>
                     ${graphHtml}

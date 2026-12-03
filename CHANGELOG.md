@@ -27,9 +27,10 @@ this file; the admin console links to it, it does not read it.
 
 ### Fixed
 
-- **A name with a quote in it, in the confirm prompt and the split editor.**
-  The category field showed only the part before the quote, and the rest of
-  the name could become attributes of the field.
+- **A category, group, card or bundle name with HTML or quotes in it is shown
+  as typed.** The day, week and month views, the month overview, the summary,
+  the category pickers, the bundle editor, the confirm prompt and the split
+  editor mishandled it: drawn as markup, or cut at the quote.
 - The evening prompt, the split editor opened from it, the balance check, the
   question whether a recurring entry has changed and the suggested recurring
   entries show the currency chosen in Settings. They always showed dollars.
