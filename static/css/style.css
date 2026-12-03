@@ -19423,6 +19423,18 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
     font-size: 13px;
 }
 
+#generic-confirm-modal .modal-content .split-editor-status,
+.generic-confirm-stacked .modal-content .split-editor-status {
+    margin: 12px 0 0;
+    color: var(--secondary-dark);
+    font-size: 12.5px;
+}
+
+#generic-confirm-modal .modal-content .split-editor-status.bucket-prompt-hidden,
+.generic-confirm-stacked .modal-content .split-editor-status.bucket-prompt-hidden {
+    display: none;
+}
+
 .split-editor-undo {
     display: block;
     margin-top: 12px;

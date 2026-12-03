@@ -8,7 +8,21 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
-## 1.73.1 — 2026-12-03
+## 1.74.0 — 2026-12-03
+
+### Added
+
+- **Claude suggests a company's first split**, for anyone with AI
+  categorization on. Opening the split editor on a charge with no saved
+  split, and no set of bills that adds up to it, asks Claude and fills the
+  lines in. A bill's line takes its own forecast and the lines always add
+  up; nothing is saved until Save split, and anything typed first stands.
+
+### Changed
+
+- **What Claude is sent.** Only for such a suggestion: the charge, the names
+  of the categories it may go to and the forecasts near its date (name,
+  amount, date). The settings panel and the README say so.
 
 ### Fixed
 

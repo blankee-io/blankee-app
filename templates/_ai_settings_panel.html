@@ -99,7 +99,9 @@
            imported transaction, together with the names of your own categories, are sent to
            Anthropic under your key so Claude can pick a category. When you create a category,
            its name and the names of your groups are sent so Claude can put it in a group - a
-           message says where it went. Nothing else is sent - no
+           message says where it went. When you split a charge Blankee has nothing of its own to
+           suggest for, that charge, the names of your categories and your forecasts around its date
+           (name, amount and date) are sent so Claude can suggest the lines. Nothing else is sent - no
            balances, no account details, no history - and Anthropic's API terms do not use it for
            training. Your key stays stored, encrypted, even if you turn this off or disconnect
            your bank.</p>

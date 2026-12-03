@@ -540,7 +540,10 @@ switch cannot be turned on without a tested key and a linked bank account;
 disconnecting the last bank turns it off while keeping the key. When it is on,
 each pull sends Anthropic one request with the description, amount and
 direction of the transactions that came in, together with the names of your
-categories; nothing else is sent - no balances, no account details - and
+categories. Splitting a charge that Blankee has nothing of its own to suggest
+for sends that charge, the names of your categories and your forecasts around
+its date (name, amount and date). Nothing else is sent - no balances, no
+account details - and
 Anthropic's API terms do not use it for training. A transaction the merchant
 memory already knows is not sent at all. To turn the feature off for an
 installation, set `ENRICHMENT_PROVIDER=null`.

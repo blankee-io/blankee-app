@@ -18472,6 +18472,24 @@ def bank_split_editor():
     return jsonify({'status': 'success', 'item': item})
 
 
+@app.route('/api/bank/split/suggest', methods=['POST'])
+@login_required
+def bank_split_suggest():
+    """
+    Claude's suggestion for a charge the editor has nothing to offer for
+    (bank_split.ask_claude). Writes nothing - skip_paths in middleware.py -
+    and is a POST because it costs the person a request to Anthropic.
+    """
+    import bank_split
+    data = request.get_json(silent=True) or {}
+    try:
+        answer = bank_split.ask_claude(current_user.id, str(data.get('transaction_id') or ''))
+    except Exception as e:
+        log_exception(app.logger, 'BANK_SPLIT', f"user {current_user.id}: {e}")
+        answer = None
+    return jsonify(dict(answer or {'lines': [], 'rest': None}, status='success'))
+
+
 @app.route('/api/bank/linked-entries', methods=['GET'])
 @login_required
 def bank_linked_entries():

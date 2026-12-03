@@ -854,6 +854,83 @@ def from_amounts(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
             'apply': False, 'single': None}
 
 
+def _claude(user_id: int):
+    """The provider, when Claude may be asked for this person; else None."""
+    try:
+        from providers import get_enrichment_provider
+        provider = get_enrichment_provider()
+        if getattr(provider, 'name', '') == 'claude' and hasattr(provider, 'suggest_split') and provider.is_active(user_id):
+            return provider
+    except Exception as e:
+        log_warning(logger, TAG, f'user {user_id}: could not tell whether AI is on: {e}')
+    return None
+
+
+def ask_claude(user_id: int, transaction_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Claude's suggestion for a charge the editor has nothing to offer for:
+    {'lines', 'rest'} as propose() returns them, or None. Offered, never
+    applied, and nothing here writes.
+
+    What is sent is the charge, the categories it may go to and the
+    forecasts near it (claude_enrichment.suggest_split). The answer's
+    categories are used; its amounts only where the budget has none better: a
+    bill takes its own forecast, and the line that takes the rest is worked
+    out, so the lines add up whatever the answer said.
+    """
+    from bank_import import (CANDIDATE_DAYS, _category_options, _cents, _ensure_hydrated, _flag, _iso)
+    _ensure_hydrated(user_id)
+    provider = _claude(user_id)
+    row = _find_row(user_id, transaction_id)
+    if provider is None or row is None or not row.get('imported_to_entry_id') or _flag(row.get('pending')):
+        return None
+    plan = _plan(user_id, row)
+    current = _current(user_id, row, plan['table']) if plan else None
+    if not current or len(current) > 1 or remembered(user_id, row, plan):
+        return None
+    table, when, total = plan['table'], _iso(row.get('date')), _cents(row.get('amount')) or 0
+    if not when or total <= 1:
+        return None
+    options = [o for o in _category_options(user_id, table, plan['credit_account_id'])
+               if (o.get('name') or '').strip().lower() != 'uncategorized']
+    names = {int(o['id']): o['name'] for o in options}
+    consumed = current[0].get('depleted_bucket')
+    planned: Dict[int, Dict[str, Any]] = {}
+    near = sorted(_near_bills(user_id, table, when).items(), key=lambda kv: _gap(kv[1], when) or 0)
+    for cid, f in ([(int(consumed['category_id']), consumed)] if consumed and consumed.get('category_id') else []) + near:
+        # A forecast moved on since is still the one it started as.
+        if cid in names and cid not in planned and (_gap(f, when) or 0) <= CANDIDATE_DAYS:
+            planned[cid] = {'name': names[cid], 'amount': round(float(f.get('amount') or 0), 2),
+                            'date': _iso(f.get('original_date') or f.get('date'))}
+    answer = provider.suggest_split(
+        user_id, {'direction': _direction(plan), 'amount': total / 100.0, 'date': when,
+                  'description': row.get('description') or row.get('merchant_name') or ''},
+        [{'id': int(o['id']), 'name': o['name']} for o in options], list(planned.values())[:40])
+    lines = [l for l in answer or [] if l['category_id'] in names][:MAX_PARTS]
+    if len(lines) < 2:
+        return None
+    bill = {l['category_id']: _is_bill(table, l['category_id'], user_id) for l in lines}
+    open_ended = [l['category_id'] for l in lines if not bill[l['category_id']]]
+    rest = open_ended[-1] if open_ended else lines[-1]['category_id']
+    cents: Dict[int, Optional[int]] = {}
+    for l in lines:
+        cid = l['category_id']
+        own = _cents(planned[cid]['amount']) if bill[cid] and cid in planned else None
+        cents[cid] = own or (_cents(l['amount']) if l['amount'] else None)
+    left = total - sum(c or 0 for cid, c in cents.items() if cid != rest)
+    if left <= 0:
+        # More than the charge between them: the categories may still be
+        # right, so they are offered with the amounts left to the person.
+        cents = {cid: None for cid in cents}
+    elif all(c for cid, c in cents.items() if cid != rest):
+        cents[rest] = left
+    else:
+        cents[rest] = None
+    return {'lines': [{'category_id': l['category_id'],
+                       'amount': cents[l['category_id']] / 100.0 if cents[l['category_id']] else None} for l in lines],
+            'rest': rest}
+
+
 def apply_on_arrival(user_id: int, row: Dict[str, Any], plan: Dict[str, Any], proposal: Dict[str, Any],
                      taken: set) -> Optional[Dict[str, Any]]:
     """
@@ -969,7 +1046,10 @@ def editor(user_id: int, transaction_id: str) -> Tuple[bool, str, Optional[Dict[
         'credit_account_id': plan['credit_account_id'], 'description': row.get('description') or '',
         'merchant_name': row.get('merchant_name') or '', 'date': when, 'amount': total,
         'is_split': is_split, 'lines': lines, 'rest': rest, 'choices': choices,
-        'remembered': saved is not None, 'waiting': any(p['pending'] for p in current)}
+        'remembered': saved is not None, 'waiting': any(p['pending'] for p in current),
+        # Nothing of the person's own to go on: the page asks Claude, when
+        # it is switched on, and fills the lines in if it answers first.
+        'ask_claude': not is_split and saved is None and not offered and _claude(user_id) is not None}
 
 
 def linked_entries(user_id: int) -> Dict[str, Dict[str, Dict[str, Any]]]:

@@ -3040,6 +3040,7 @@ function _splitEditorRound(item, symbol, state) {
     (item.choices || []).forEach(function (c) { byId[String(c.category_id)] = c; });
     var total = _splitCents(item.amount);
     var answer = null;      // what the confirm button would send
+    var closed = false;     // the body is shared: no late answer may draw in it
     var unsplit = false;
 
     var merchant = item.merchant_name || item.description || "Bank transaction";
@@ -3053,6 +3054,7 @@ function _splitEditorRound(item, symbol, state) {
           '</div>' +
           '<label class="split-editor-remember"><input type="checkbox" class="split-editor-remember-input"' +
               (state.remember ? " checked" : "") + '><span>Split it this way next time</span></label>' +
+          '<p class="split-editor-status bucket-prompt-hidden" role="status"></p>' +
           (item.is_split
             ? '<button type="button" class="split-editor-undo" data-split="undo">Put back as one entry</button>' : "") +
         '</div>';
@@ -3063,7 +3065,10 @@ function _splitEditorRound(item, symbol, state) {
         bodyHtml: body,
         confirmText: "Save split",
         stack: true,
-        beforeClose: function () { _bankDropdownHide(); },
+        beforeClose: function () {
+            _bankDropdownHide();
+            closed = true;
+        },
         onReady: function (bodyEl, close, confirmBtn) {
             var root = bodyEl.querySelector(".split-editor");
             var list = root.querySelector(".split-lines");
@@ -3182,13 +3187,54 @@ function _splitEditorRound(item, symbol, state) {
                     // A bill brings its own figure; the rest works itself out.
                     var amount = el.querySelector(".split-line-amount");
                     if (!el.dataset.typed && !amount.readOnly) { amount.value = planned(el); }
+                    touched = true;
                     refresh();
                 }
             };
 
+            // Asked once, and only when the person's own data had nothing to
+            // offer. What they have typed by the time it answers stands.
+            var touched = false;
+            ["input", "change"].forEach(function (name) {
+                root.addEventListener(name, function (ev) {
+                    if (!ev.target.classList.contains("split-editor-remember-input")) { touched = true; }
+                });
+            });
+            function say(text) {
+                var el = root.querySelector(".split-editor-status");
+                el.textContent = text;
+                el.classList.toggle("bucket-prompt-hidden", !text);
+            }
+            function askClaude() {
+                if (!item.ask_claude || state.asked) { return; }
+                state.asked = true;
+                say("Asking Claude for a suggestion…");
+                fetch("/api/bank/split/suggest", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ transaction_id: item.transaction_id })
+                }).then(function (r) { return r.ok ? r.json() : null; })
+                  .catch(function () { return null; })
+                  .then(function (res) {
+                    if (closed) { return; }
+                    if (touched) { say(""); return; }
+                    var lines = (res && res.lines) || [];
+                    if (lines.length < 2) { say("No suggestion from Claude for this one."); return; }
+                    _bankDropdownHide();
+                    list.innerHTML = "";
+                    lastRest = null;
+                    state.rest = res.rest;
+                    restPicked = true;
+                    lines.forEach(addLine);
+                    refresh();
+                    say("Claude's suggestion. Check it before saving.");
+                  });
+            }
+
             (state.lines || []).forEach(addLine);
             while (lineEls().length < 2) { addLine({ category_id: null, amount: null }); }
             refresh();
+            askClaude();
 
             root.addEventListener("input", function (ev) {
                 var f = ev.target;
@@ -3253,6 +3299,7 @@ function _splitEditorRound(item, symbol, state) {
                 var btn = ev.target.closest("button[data-split]");
                 if (!btn) { return; }
                 var what = btn.getAttribute("data-split");
+                touched = true;
                 if (what === "add") {
                     // Not focused: its list would open over this button, and
                     // a second press would land on a category.
