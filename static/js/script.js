@@ -1811,7 +1811,7 @@ function initRecurringMismatchBadges(recurringTable) {
 function driftComparison(d) {
     // Two columns: what the plan says, and what has come through twice. Only
     // the rows that differ - a habit is usually one thing, sometimes both.
-    var sym = (typeof window.currencySymbol !== 'undefined') ? window.currencySymbol : '$';
+    var sym = _bucketCurrency(d.currency_type);
     var money = function (v) { return sym + Number(v).toFixed(2); };
     var rows = '';
     if (d.detected_amount != null) {
@@ -1972,7 +1972,7 @@ function initRecurringSuggestions(suggestionType) {
             var list = document.getElementById('suggested-recurring-list');
             if (!section || !list) return;
 
-            var currSym = (typeof window.currencySymbol !== 'undefined') ? window.currencySymbol : '$';
+            var currSym = _bucketCurrency(data.currency_type);
 
             var addUrlMap = {
                 'recurring_income': '/add-recurring-income',

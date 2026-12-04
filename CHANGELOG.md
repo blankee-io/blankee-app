@@ -30,8 +30,9 @@ this file; the admin console links to it, it does not read it.
 - **A name with a quote in it, in the confirm prompt and the split editor.**
   The category field showed only the part before the quote, and the rest of
   the name could become attributes of the field.
-- The evening prompt, the split editor opened from it and the balance check
-  show the currency chosen in Settings. They always showed dollars.
+- The evening prompt, the split editor opened from it, the balance check, the
+  question whether a recurring entry has changed and the suggested recurring
+  entries show the currency chosen in Settings. They always showed dollars.
 
 ## 1.74.0 — 2026-12-03
 

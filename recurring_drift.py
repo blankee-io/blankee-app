@@ -443,6 +443,7 @@ def describe(user_id, row):
     if proposal is None:
         return None
     seen = _recorded_habit(row)
+    from redis_crud import user_currency
     return {
         'id': row.get('id'),
         'recurring_table': recurring_table,
@@ -457,6 +458,7 @@ def describe(user_id, row):
         'effective_date': proposal['effective'].isoformat(),
         'effective_text': proposal['effective'].strftime('%b %d, %Y'),
         'created_at': str(row.get('created_at') or '')[:19],
+        'currency_type': user_currency(user_id),
     }
 
 

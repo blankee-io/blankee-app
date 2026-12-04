@@ -18701,7 +18701,8 @@ def get_recurring_suggestions_api():
                 'created_at': s.get('created_at'),
             })
         
-        return jsonify({'status': 'success', 'suggestions': enriched})
+        return jsonify({'status': 'success', 'suggestions': enriched,
+                        'currency_type': user_currency(current_user.id)})
         
     except Exception as e:
         log_exception(app.logger, 'SUGGEST_REC', f"Error fetching suggestions: {e}")
