@@ -297,7 +297,7 @@
         header.className = 'summary-section-header loaf-basket-header';
         header.innerHTML =
             '<i class="fa-solid fa-basket-shopping"></i>' +
-            '<span>' + basket.name + '</span>' +
+            '<span>' + escapeHtml(basket.name) + '</span>' +
             '<span class="basket-kind basket-kind-' + basket.basket_type + '">' +
             (basket.basket_type === 'pto' ? 'PTO' : 'UTO') + '</span>';
         wrap.appendChild(header);
@@ -447,7 +447,7 @@
                 var lines =
                     '<div class="test-result-balance">That is <strong>' +
                     hours(response.cost) + ' hours</strong> out of ' +
-                    response.basket.name + '.</div>';
+                    escapeHtml(response.basket.name) + '.</div>';
                 if (response.accrual_lost > 0) {
                     lines += '<div class="test-result-balance">It also costs <strong>' +
                         hours(response.accrual_lost) +

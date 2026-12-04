@@ -30,7 +30,10 @@ this file; the admin console links to it, it does not read it.
 - **A category, group, card or bundle name with HTML or quotes in it is shown
   as typed.** The day, week and month views, the month overview, the summary,
   the category pickers, the bundle editor, the confirm prompt and the split
-  editor mishandled it: drawn as markup, or cut at the quote.
+  editor mishandled it: drawn as markup, or cut at the quote. So did a bank's
+  name in the reconnect dialog and a basket's in Loaf.
+- Accepting a suggested recurring entry asked about it with the bold's tags
+  showing.
 - The evening prompt, the split editor opened from it, the balance check, the
   question whether a recurring entry has changed and the suggested recurring
   entries show the currency chosen in Settings. They always showed dollars.

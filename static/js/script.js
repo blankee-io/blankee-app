@@ -832,7 +832,7 @@ function showReconnectModal(connections) {
     let detailsHtml = '';
     connections.forEach(conn => {
         detailsHtml += `
-            <div class="bank-name"><i class="fa-solid fa-building-columns"></i> ${conn.institution_name}</div>
+            <div class="bank-name"><i class="fa-solid fa-building-columns"></i> ${escapeHtml(conn.institution_name)}</div>
             <div class="bank-status">Disconnected</div>
         `;
     });
@@ -2030,7 +2030,9 @@ function _handleSuggestionAccept(s, suggestionType, addUrl, currSym, cadenceStr)
 
     showConfirmModal({
         title: 'Add Recurring Entry',
-        message: msg,
+        // The message is plain text; the names in bold need the body.
+        message: '',
+        bodyHtml: '<p>' + msg + '</p>',
         confirmText: 'Create',
         cancelText: 'Cancel',
         danger: false
