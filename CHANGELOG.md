@@ -25,6 +25,12 @@ this file; the admin console links to it, it does not read it.
 - The day view shows a card that has nothing on it when a search result is
   one of its entries.
 
+### Fixed
+
+- **A name with a quote in it, in the confirm prompt and the split editor.**
+  The category field showed only the part before the quote, and the rest of
+  the name could become attributes of the field.
+
 ## 1.74.0 — 2026-12-03
 
 ### Added

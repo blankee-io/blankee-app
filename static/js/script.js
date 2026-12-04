@@ -2255,9 +2255,8 @@ function _bucketCurrency(code) {
 }
 
 function _bucketEscape(text) {
-    var d = document.createElement("div");
-    d.textContent = text == null ? "" : String(text);
-    return d.innerHTML;
+    // Goes into attributes as well as text, so quotes have to be escaped too.
+    return escapeHtml(text);
 }
 
 function _bucketItemHtml(item, symbol) {
