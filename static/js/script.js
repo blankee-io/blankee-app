@@ -5567,8 +5567,57 @@ window.searchLanding = (function () {
         requestAnimationFrame(follow);
     }
 
+    // The page glides until the thing is in the middle of it, and for a few
+    // seconds goes back to it if the page moves under it - a week drawn again,
+    // a list still filling. Frame by frame rather than a smooth
+    // scrollIntoView, which is dropped when the element it was going to is
+    // replaced. The person's own scrolling ends it: that is theirs to win.
+    var GLIDE_MS = 4500;
+
+    function glide(find) {
+        var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var began = performance.now(), last = began, stopped = false;
+        var kinds = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
+        function stop() {
+            stopped = true;
+            kinds.forEach(function (k) { document.removeEventListener(k, stop, true); });
+        }
+        kinds.forEach(function (k) { document.addEventListener(k, stop, { capture: true, passive: true }); });
+
+        // Whichever of the two scrolls on this page; the other ignores it.
+        function move(by) {
+            document.documentElement.scrollTop += by;
+            if (document.body) { document.body.scrollTop += by; }
+        }
+        function step(now) {
+            if (stopped) { return; }
+            if (now - began > GLIDE_MS) { stop(); return; }
+            var el = find();
+            if (el) {
+                var r = el.getBoundingClientRect();
+                // Its middle to the middle of what the bars leave; its top to
+                // theirs when it is taller than that.
+                var top = 110, room = window.innerHeight - top;
+                var to = r.height > room ? r.top - top - 20 : (r.top + r.height / 2) - (top + room / 2);
+                if (still) {
+                    if (Math.abs(to) > 2) { move(to); }
+                } else if (Math.abs(to) >= 1) {
+                    // Eases in over the first quarter second, and out on the
+                    // way to it: each frame covers a share of what is left.
+                    var share = (1 - Math.exp(-Math.min(now - last, 64) / 170)) * Math.min(1, (now - began) / 260);
+                    var by = to * share;
+                    if (Math.abs(by) < 1) { by = to > 0 ? 1 : -1; }
+                    move(by);
+                }
+            }
+            last = now;
+            requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+    }
+
     function flash(el) {
-        el.scrollIntoView({ block: 'center' });
+        glide(function () { return el; });
         frame(function () { return el; });
     }
 
@@ -5602,6 +5651,7 @@ window.searchLanding = (function () {
         find: function () { return (params.get('find') || '').trim(); },
         account: function () { return params.get('account') || ''; },
         frame: frame,
+        glide: glide,
         flash: function (el) {
             if (done) { return; }
             done = true;

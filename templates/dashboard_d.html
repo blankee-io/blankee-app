@@ -1908,35 +1908,13 @@
                     document.querySelector(`.dashboard-d-date-container[data-date="${scrollToDate}"]`);
                 // Found afresh each time: the week may be drawn again.
                 if (findParam) { setTimeout(() => window.searchLanding.frame(findEntry), 500); }
-                // The week redraws its cards once more as the page settles, and
-                // a smooth scroll in flight when that happens is dropped - the
-                // page stayed at the top, the day out of sight. So after the
-                // first scroll, look again for a few seconds and put the day
-                // back in view if it is not there - unless the person has
-                // started scrolling themselves, which is theirs to win.
-                let touched = false;
-                const mine = () => { touched = true; };
-                ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(
-                    (name) => document.addEventListener(name, mine, { capture: true, passive: true, once: true }));
-                let checks = 0, settled = 0;
-                const keep = setInterval(() => {
-                    checks++;
-                    const el = findDay();
-                    if (touched || !el || checks > 12) { clearInterval(keep); return; }
-                    const r = el.getBoundingClientRect();
-                    const inView = r.top < window.innerHeight * 0.75 && r.bottom > window.innerHeight * 0.25;
-                    if (inView) {
-                        if (++settled >= 3) { clearInterval(keep); }
-                    } else {
-                        settled = 0;
-                        el.scrollIntoView({ block: 'center' });
-                    }
-                }, 300);
+                // Glides there, and back if the week redraws its cards as the
+                // page settles - unless the person starts scrolling themselves.
+                setTimeout(() => window.searchLanding.glide(findDay), 350);
                 // Wait for the DOM to be fully rendered
                 setTimeout(() => {
                     const dateContainer = findDay();
                     if (dateContainer) {
-                        dateContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
                         if (dateContainer === findEntry()) { return; }
                         // Optionally highlight the date briefly
                         dateContainer.style.transition = 'background-color 0.5s ease';
