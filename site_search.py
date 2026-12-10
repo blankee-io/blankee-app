@@ -243,13 +243,13 @@ def _categories(user_id: int, query_words: List[str], query: str) -> List[Dict]:
                 continue
             group = group_names.get(_int(c.get('group_id')), '')
             if Text([name, 'category']).matches(query_words):
-                out.append({'title': name, 'icon': 'fa-folder',
+                out.append({'title': name, 'icon': 'fa-folder', 'tone': kind.lower(),
                             'detail': ' · '.join(d for d in (kind + ' category', group,
                                                              'Hidden' if _flag(c.get('hidden')) else '') if d),
                             'url': url_for('manage_categories', find=name)})
         for name in group_names.values():
             if name and Text([name, 'group']).matches(query_words):
-                out.append({'title': name, 'icon': 'fa-folder-tree', 'detail': kind + ' group',
+                out.append({'title': name, 'icon': 'fa-folder-tree', 'detail': kind + ' group', 'tone': kind.lower(),
                             'url': url_for('manage_categories', find=name)})
     return sorted(out, key=lambda i: (_rank(i['title'], query), fold(i['title'])))
 
@@ -292,7 +292,7 @@ def _accounts(user_id: int, query_words: List[str], query: str) -> List[Dict]:
     for a in _rows('credit_accounts', user_id):
         name = a.get('name') or ''
         if name and Text([name, a.get('mask'), 'credit account card']).matches(query_words):
-            out.append({'title': name, 'detail': 'Credit account', 'icon': 'fa-credit-card',
+            out.append({'title': name, 'detail': 'Credit account', 'icon': 'fa-credit-card', 'tone': 'credit',
                         'url': url_for('credit_accounts', find=name)})
     try:
         from bank_redis import _get_all_linked_accounts_raw
@@ -315,7 +315,7 @@ def _bundles(user_id: int, query_words: List[str], query: str, symbol: str) -> L
     for bid, b in bundles.items():
         name = b.get('name') or ''
         if name and Text([name, 'bundle']).matches(query_words):
-            out.append({'title': name, 'detail': 'Bundle', 'icon': 'fa-boxes-stacked',
+            out.append({'title': name, 'detail': 'Bundle', 'icon': 'fa-boxes-stacked', 'tone': 'expense',
                         'url': url_for('bundles', bundle=name)})
     for i in _rows('bundle_items', user_id):
         b = bundles.get(_int(i.get('bundle_id')))
@@ -330,6 +330,7 @@ def _bundles(user_id: int, query_words: List[str], query: str, symbol: str) -> L
         if Text([name, i.get('description'), b.get('name'), 'bundle item'], amount, day).matches(query_words):
             out.append({'title': name, 'detail': f'In {b.get("name")}', 'date': _pretty(day) if day else '',
                         'amount': _money(amount, symbol) if amount else '', 'icon': 'fa-boxes-stacked',
+                        'tone': 'expense',
                         'url': url_for('bundles', bundle=b.get('name') or '', find=name)})
     return sorted(out, key=lambda i: (_rank(i['title'], query), fold(i['title'])))
 

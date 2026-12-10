@@ -8,6 +8,20 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.76.1 — 2026-12-09
+
+### Changed
+
+- **Search results are coloured by what they are:** income teal, expense
+  orange, a credit card's grey - on the row's edge, its icon and its amount.
+  Categories, groups, credit accounts and bundles now say which they are too.
+
+### Fixed
+
+- The search box on the recurring pages sits on the right of its table again,
+  where Manage Categories and Credit Accounts have it, and is wide enough for
+  its own placeholder.
+
 ## 1.76.0 — 2026-12-09
 
 ### Added

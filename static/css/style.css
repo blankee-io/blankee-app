@@ -1489,7 +1489,8 @@ body:has(#sideMenu) .nav-bar-container {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 7px 20px;
+    padding: 7px 20px 7px 17px;
+    border-left: 3px solid transparent;
     color: var(--text-dark);
     text-decoration: none;
 }
@@ -1536,12 +1537,44 @@ body:has(#sideMenu) .nav-bar-container {
     font-weight: 600;
 }
 
+/* What a result is, in the colours the tables use for it: income teal,
+   expense orange, a credit card's grey. The edge, the icon and the amount
+   carry it, and the hover takes the same family's lightest tint. */
+.search-dd-item.is-income {
+    border-left-color: var(--primary);
+}
+
+.search-dd-item.is-expense {
+    border-left-color: var(--accent);
+}
+
+.search-dd-item.is-credit {
+    border-left-color: var(--secondary-dark);
+}
+
+.search-dd-item.is-income .search-dd-icon,
 .search-dd-item.is-income .search-dd-amount {
     color: var(--primary);
 }
 
+.search-dd-item.is-expense .search-dd-icon,
 .search-dd-item.is-expense .search-dd-amount {
     color: var(--accent);
+}
+
+.search-dd-item.is-credit .search-dd-icon,
+.search-dd-item.is-credit .search-dd-amount {
+    color: var(--secondary-dark);
+}
+
+.search-dd-item.is-expense:hover,
+.search-dd-item.is-expense.is-active {
+    background-color: var(--accent-lighter);
+}
+
+.search-dd-item.is-credit:hover,
+.search-dd-item.is-credit.is-active {
+    background-color: var(--secondary-lighter);
 }
 
 .search-dd-more,
@@ -5048,9 +5081,21 @@ transform: scale(1.2);
 
 /* In the toolbar the row handles the spacing, and a narrower box leaves the
    legend somewhere to sit on a medium screen. */
+/* Pushed right: since the legend moved to the nav bar's "?", the search is
+   alone in the recurring pages' toolbar, and space-between left it on the
+   left - not on the right, where Manage Categories and Credit Accounts have
+   it. On a phone it takes the whole row (below). */
 .table-toolbar .recurring-search {
-    flex: 0 1 300px;
-    margin: 0;
+    flex: 0 1 340px;
+    margin: 0 0 0 auto;
+}
+
+/* The field fills its slot, so "Search expense categories and groups..."
+   is not cut off; the clear button takes its share only when it shows. */
+.table-toolbar .category-search-field {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
 }
 
 /* Manage Categories and Credit Accounts: the search alone in its toolbar,
