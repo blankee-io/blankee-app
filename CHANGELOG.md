@@ -8,6 +8,19 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.75.1 — 2026-12-09
+
+### Fixed
+
+- **Variable income that arrives late is still expected.** A Variable income
+  forecast nothing has come in against used to be dropped the day after its
+  date, so a payment a few days late paid the next month's forecast and that
+  month's money disappeared from the projection. It now moves forward like a
+  bill until the next one is due, a payment settles the oldest one still owed,
+  and Summary counts it in the month it was owed for. A forecast something
+  came in against is still released on its date: the amount varied, it was
+  not late.
+
 ## 1.75.0 — 2026-12-03
 
 ### Added
