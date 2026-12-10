@@ -289,8 +289,11 @@ def upcoming_rows(categories, entries, records, wage_bill, today, account_names=
                 'original': _money(e.get('original_amount')) if e.get('original_amount') is not None else None,
                 'open': is_open,
             })
+            # Counted in the period it was for: a late payment remembers the
+            # period it was owed for (original_date), and lands in that
+            # window rather than the one the money happened to arrive in.
             if not is_open:
-                spending.append((shown, amount))
+                spending.append((_as_date(e.get('original_date')) or shown, amount))
         is_bill = int(wage_bill.get(cid, 1) or 0) == 1
         if is_bill:
             last, upcoming = _bill_sides(occurrences)

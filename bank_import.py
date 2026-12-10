@@ -907,7 +907,8 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
             log_warning(logger, TAG, f"user {user_id}: forecast {forecast['entry_id']} could not be taken: {msg}")
             return None
         update_entry(table, forecast['entry_id'], {'date': when, 'pending': 1, 'auto_confirmed': 0,
-                                                   'original_date': _interest_statement(user_id, table, cid, when)},
+                                                   'original_date': (_interest_statement(user_id, table, cid, when)
+                                                                     or _owed_period(user_id, table, target, when))},
                      user_id)
         _sync_mirror_payment(user_id, entry_type, cid, when, snapshot.get('date'))
         return dict(mark, imported_to_entry_id=int(forecast['entry_id']), depleted_bucket=snapshot, **suggestion)
@@ -923,7 +924,13 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
             snapshot = _snapshot(table, bucket)
     except Exception as e:
         log_warning(logger, TAG, f'user {user_id}: could not look ahead at the forecast for {table}/{cid}: {e}')
-    data = {'category_id': cid, 'date': when, 'original_date': _interest_statement(user_id, table, cid, when),
+    owed = None
+    try:
+        owed = _owed_period(user_id, table, bucket, when) if snapshot else None
+    except Exception as e:
+        log_warning(logger, TAG, f'user {user_id}: could not tell which period {table}/{cid} was owed for: {e}')
+    data = {'category_id': cid, 'date': when,
+            'original_date': _interest_statement(user_id, table, cid, when) or owed,
             'amount': amount, 'recurring_id': None,
             'is_bucket': 0, 'original_amount': None, 'processed': 1, 'auto_confirmed': 0,
             'is_auto_adjustment': 0, 'pending': 1}
@@ -1181,6 +1188,19 @@ def _is_allowance(user_id: int, table: str, entry: Dict[str, Any]) -> bool:
         return False
 
 
+def _owed_period(user_id: int, table: str, forecast: Optional[Dict[str, Any]], when: str) -> Optional[str]:
+    """
+    For Variable income paid after its day: the period it was owed for, so the
+    entry counts there (original_date) and not in the period the money
+    happened to land in. On BA-01 a Nov 12 payment that arrived on the 16th
+    showed on Summary as December's (2026-12-09). None for anything else.
+    """
+    if table != 'income_entries' or not forecast or not _is_allowance(user_id, table, forecast):
+        return None
+    period = _iso(forecast.get('original_date')) or _iso(forecast.get('date'))
+    return period if period and period < str(when)[:10] else None
+
+
 def defer_unmatched(user_id: int) -> Tuple[int, int, Optional[str]]:
     """
     Settle every forecast on a bank-fed table dated on or before the last
@@ -1195,6 +1215,9 @@ def defer_unmatched(user_id: int) -> Tuple[int, int, Optional[str]]:
       and been drawn from it, and what is left was not spent, so it is
       released. Deferring it kept planning to spend money the person had
       kept, and moved a week's groceries into the next week.
+    - Variable income nothing has come in against: late, not smaller. It is
+      moved like a bill until the next one is due, and released only then
+      (bucket_utils.income_still_owed).
 
     Days after the last transaction are left alone: the bank has not
     spoken for them yet. Returns (moved, released, earliest date any of
@@ -1202,6 +1225,7 @@ def defer_unmatched(user_id: int) -> Tuple[int, int, Optional[str]]:
     """
     import redis_manager
     from bucket_confirmation import resolve
+    from bucket_utils import income_still_owed
     cutoff = last_sync_date(user_id) or _user_today(user_id).isoformat()
     defer_to = _defer_day(user_id)
     moved = released = 0
@@ -1221,7 +1245,14 @@ def defer_unmatched(user_id: int) -> Tuple[int, int, Optional[str]]:
                 continue
             d = _iso(e.get('date'))
             if d and d <= cutoff:
-                due.append((e.get('id'), d, _is_allowance(user_id, table, e)))
+                release = _is_allowance(user_id, table, e)
+                if release and table == 'income_entries':
+                    try:
+                        release = not income_still_owed(user_id, cid, e, cutoff, entries)
+                    except Exception as ex:
+                        log_warning(logger, TAG, f'user {user_id}: could not tell whether income {e.get("id")} '
+                                                 f'is still owed: {ex}')
+                due.append((e.get('id'), d, release))
         for eid, d, allowance in due:
             if allowance:
                 ok, msg, change = resolve(user_id, table, eid, 'skip')

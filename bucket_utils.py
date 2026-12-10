@@ -273,6 +273,91 @@ def get_interval_bounds(entry_date, cadence_unit, cadence_interval, start_date, 
     return (start_date, entry_date)
 
 
+def _period_date(entry):
+    """
+    The period a forecast is for: where it started (original_date, stamped the
+    first time it is rolled forward), else the day it sits on.
+    """
+    d = entry.get('original_date') or entry.get('date')
+    if isinstance(d, str):
+        try:
+            return date.fromisoformat(d[:10])
+        except ValueError:
+            return None
+    return d
+
+
+def next_period_after(user_id, table, category_id, period, entries=None):
+    """
+    The next period of a category after `period`: the earliest later forecast
+    or bucket record. Records outlive the forecasts they back - a period paid
+    early has no forecast left, but its record still says it is there. None
+    when nothing later is planned.
+    """
+    later = []
+    if entries is None:
+        from app import _get_entries_from_redis
+        entries = _get_entries_from_redis(table, user_id) or []
+    for e in entries:
+        try:
+            if int(e.get('category_id')) != int(category_id) or int(e.get('is_bucket') or 0) != 1:
+                continue
+        except (TypeError, ValueError):
+            continue
+        p = _period_date(e)
+        if p and p > period:
+            later.append(p)
+    try:
+        from recurring_bucket_manager import get_bucket_records_for_category, get_bucket_table_for_entry_table
+        bucket_table = get_bucket_table_for_entry_table(table)
+        for r in (get_bucket_records_for_category(bucket_table, category_id, user_id) if bucket_table else []) or []:
+            p = r.get('bucket_date')
+            if isinstance(p, str):
+                try:
+                    p = date.fromisoformat(p[:10])
+                except ValueError:
+                    continue
+            if p and p > period:
+                later.append(p)
+    except Exception as e:
+        log_warning(logger, 'FIND_NEXT_BUCKET', f"Could not read bucket records for {table}/{category_id}: {e}")
+    return min(later) if later else None
+
+
+def income_still_owed(user_id, category_id, entry, on, entries=None):
+    """
+    Whether a Variable income forecast whose day has come is still owed on
+    `on`: nothing has come in against it, and the next one is not due yet.
+
+    Variable income used to be treated like an allowance once its day passed:
+    released by the bank pull and never expected again. That is right for money
+    that arrives in pieces - whatever came in was the period's - but not for a
+    payment that is simply late. On BA-01 a Nov 12 payment arrived on the 16th;
+    the 12th had been released on the 13th, so the payment paid December's
+    forecast instead, and December's money vanished from the projection
+    (2026-12-09). Untouched is the line between the two: a forecast something
+    came in against varied, one nothing came in against is late.
+
+    The next one coming due ends it. From then on a payment is that period's,
+    and an older forecast still untouched did not happen.
+    """
+    period = _period_date(entry)
+    if isinstance(on, str):
+        on = date.fromisoformat(on[:10])
+    if period is None or period > on:
+        return False
+    try:
+        amount = float(entry.get('amount') or 0)
+        original = entry.get('original_amount')
+        original = float(original) if original is not None else None
+    except (TypeError, ValueError):
+        return False
+    if amount <= 0 or (original is not None and amount < original - 0.005):
+        return False
+    nxt = next_period_after(user_id, 'income_entries', category_id, period, entries)
+    return nxt is not None and nxt > on
+
+
 def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, as_of=None):
     """
     Find the bucket entry a manual entry should deplete.
@@ -312,6 +397,10 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
     eaten. A period that has ended should not absorb what is spent today either;
     that belongs to the period containing today. Overdue allowance buckets are
     the prompt's business alone.
+
+    Except Variable INCOME still owed (income_still_owed): a payment that
+    arrives after its day, before the next one is due, pays the period it was
+    owed for - the oldest first, so two late months are paid in order.
 
     Cadence is deliberately not consulted; this replaced the cadence-based
     selection in Feb 2026.
@@ -386,40 +475,51 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
             chosen = min(upcoming, key=lambda p: p[0]) if upcoming else None
             which = 'first upcoming (none due yet)'
     else:
-        # Allowance: the period containing today, which is the next bucket
-        # forward. Bounded, so spending today cannot reach a bucket months out
-        # when this category simply has no near-term one.
-        upcoming = [p for p in candidates
-                    if today <= p[0] <= today + forward_window]
-        chosen = min(upcoming, key=lambda p: p[0]) if upcoming else None
-        which = 'upcoming'
+        # Variable income still owed from an earlier period comes first: a
+        # late payment belongs to the period it was owed for. Oldest first.
+        late = []
+        if table == 'income_entries':
+            for p in candidates:
+                if income_still_owed(user_id, category_id, p[1], today, entries):
+                    late.append((_period_date(p[1]), p))
+        if late:
+            chosen = min(late, key=lambda x: x[0])[1]
+            which = 'still owed from an earlier period'
+        else:
+            # Allowance: the period containing today, which is the next bucket
+            # forward. Bounded, so spending today cannot reach a bucket months out
+            # when this category simply has no near-term one.
+            upcoming = [p for p in candidates
+                        if today <= p[0] <= today + forward_window]
+            chosen = min(upcoming, key=lambda p: p[0]) if upcoming else None
+            which = 'upcoming'
 
-        # ...but only while that bucket really is this period's. A depleted
-        # bucket is DELETED, so once today's is gone the earliest one forward
-        # is the NEXT period's, and this quietly promoted it: spending past
-        # this week's allowance went on to eat next week's, then the week
-        # after. Nothing was spent in those weeks, so their forecast shrank
-        # for no reason, and the overspend that caused it disappeared from
-        # the week it belonged to.
-        #
-        # One period's width is the distance between consecutive bucket dates,
-        # which the series already carries - the same reasoning the wage/bill
-        # branch above uses, and the reason neither consults the cadence. A
-        # bucket a full period or more away is therefore not this period's,
-        # and there is nothing here left to deplete: the caller falls through
-        # to the bucket RECORD, which is where overspending is recorded and
-        # is allowed to go negative.
-        if chosen is not None and len(candidates) > 1:
-            dates = sorted(set(p[0] for p in candidates))
-            gaps = [(b - a).days for a, b in zip(dates, dates[1:]) if b > a]
-            period = min(gaps) if gaps else None
-            if period and (chosen[0] - today).days >= period:
-                log_info(logger, 'FIND_NEXT_BUCKET',
-                         f"Earliest live bucket {chosen[0]} is {(chosen[0] - today).days} "
-                         f"days out and a period is {period} - this period's bucket is "
-                         f"already spent, so nothing here is depleted")
-                chosen = None
-                which = 'upcoming (this period already spent)'
+            # ...but only while that bucket really is this period's. A depleted
+            # bucket is DELETED, so once today's is gone the earliest one forward
+            # is the NEXT period's, and this quietly promoted it: spending past
+            # this week's allowance went on to eat next week's, then the week
+            # after. Nothing was spent in those weeks, so their forecast shrank
+            # for no reason, and the overspend that caused it disappeared from
+            # the week it belonged to.
+            #
+            # One period's width is the distance between consecutive bucket dates,
+            # which the series already carries - the same reasoning the wage/bill
+            # branch above uses, and the reason neither consults the cadence. A
+            # bucket a full period or more away is therefore not this period's,
+            # and there is nothing here left to deplete: the caller falls through
+            # to the bucket RECORD, which is where overspending is recorded and
+            # is allowed to go negative.
+            if chosen is not None and len(candidates) > 1:
+                dates = sorted(set(p[0] for p in candidates))
+                gaps = [(b - a).days for a, b in zip(dates, dates[1:]) if b > a]
+                period = min(gaps) if gaps else None
+                if period and (chosen[0] - today).days >= period:
+                    log_info(logger, 'FIND_NEXT_BUCKET',
+                             f"Earliest live bucket {chosen[0]} is {(chosen[0] - today).days} "
+                             f"days out and a period is {period} - this period's bucket is "
+                             f"already spent, so nothing here is depleted")
+                    chosen = None
+                    which = 'upcoming (this period already spent)'
 
     if chosen is None:
         log_info(logger, 'FIND_NEXT_BUCKET',
