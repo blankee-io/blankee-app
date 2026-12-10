@@ -8,6 +8,16 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.76.2 — 2026-12-09
+
+### Fixed
+
+- Recurring Credit Expenses: each card's search box was a sliver. It is the
+  same size as the other recurring pages', on the right above its table, and
+  the full width on a phone.
+- The add button on Recurring Expenses is the same size as the one on
+  Recurring Income.
+
 ## 1.76.1 — 2026-12-09
 
 ### Changed

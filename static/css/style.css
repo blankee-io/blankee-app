@@ -5092,10 +5092,21 @@ transform: scale(1.2);
 
 /* The field fills its slot, so "Search expense categories and groups..."
    is not cut off; the clear button takes its share only when it shows. */
-.table-toolbar .category-search-field {
+.table-toolbar .category-search-field,
+.recurring-search.ca .category-search-field {
     flex: 1 1 auto;
     width: auto;
     max-width: none;
+}
+
+/* Recurring Credit Expenses has one search per card, above that card's table
+   and outside any toolbar. In the page's centred column a box with no width
+   of its own shrank to its contents, and the field to 85% of that; it gets
+   the toolbar's slot instead, on the right. */
+.recurring-search.ca {
+    align-self: flex-end;
+    width: 340px;
+    max-width: 100%;
 }
 
 /* Manage Categories and Credit Accounts: the search alone in its toolbar,
@@ -5130,6 +5141,10 @@ transform: scale(1.2);
         flex: 1 1 auto;
         width: auto;
         max-width: none;
+    }
+
+    .recurring-search.ca {
+        width: 100%;
     }
 }
 
@@ -12068,7 +12083,7 @@ body.loaf-no-baskets .calendarnavbuttons {
     background: none;
     border: none;
     color: var(--accent);
-    font-size: 24px;
+    font-size: 22px;    /* the income page's size (.add-income-btn) */
     cursor: pointer;
     padding: 4px 0;
     line-height: 28px;
