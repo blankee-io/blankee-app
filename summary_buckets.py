@@ -252,6 +252,10 @@ def upcoming_rows(categories, entries, records, wage_bill, today, account_names=
     occurrences_for = occurrences_for or _default_occurrences
     by_cat_entries = {}
     for e in entries or []:
+        if e.get('payback_of'):
+            # Money coming back for someone else's bill (payback.py) sits in
+            # this category without being one of its periods.
+            continue
         try:
             cid = int(e.get('category_id'))
         except (TypeError, ValueError):

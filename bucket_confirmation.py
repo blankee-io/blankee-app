@@ -649,6 +649,23 @@ def _apply_to_record(table, user_id, category_id, bucket_date, mutate,
     return touched
 
 
+def _paybacks(user_id, table, bill, amount=None, dropped=False):
+    """
+    A bill someone pays part of back (payback.py): its occurrence happened at
+    a figure - their share follows - or did not, and nothing comes back.
+    """
+    if table != 'expense_entries' or bill.get('recurring_id') is None:
+        return
+    try:
+        import payback
+        if dropped:
+            payback.drop_occurrence(user_id, bill)
+        else:
+            payback.follow_charge(user_id, bill, amount)
+    except Exception as e:
+        log_warning(logger, 'BUCKET_CONFIRM', f"Could not update the money coming back for {bill.get('id')}: {e}")
+
+
 def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
     """
     Apply one of the four answers to one bucket.
@@ -684,6 +701,11 @@ def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
         return True, 'That one has already been dealt with.', None
 
     category_id = int(target.get('category_id'))
+
+    # Money coming back for a shared bill (payback.py) keeps no record: the
+    # records are the category's own periods, and one on the same day is not
+    # this forecast's to settle or clear.
+    apply_record = (lambda *a, **k: None) if target.get('payback_of') else _apply_to_record
 
     # Which PERIOD this bucket belongs to, which is not where it currently
     # sits. Deferring moves the entry - that is what "ask me tomorrow" does -
@@ -735,7 +757,7 @@ def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
         target['is_bucket'] = 0
         target['original_amount'] = None
         target['processed'] = 1
-        _apply_to_record(table, user_id, category_id, bucket_date,
+        apply_record(table, user_id, category_id, bucket_date,
                          lambda r, rs: False, also=entry_date)
         _save_entries(table, user_id, entries)
         return True, 'Recorded.', _state(target)
@@ -752,9 +774,10 @@ def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
         target['amount'] = new_amount
         target['original_amount'] = None
         target['processed'] = 1
-        _apply_to_record(table, user_id, category_id, bucket_date,
+        apply_record(table, user_id, category_id, bucket_date,
                          lambda r, rs: False, also=entry_date)
         _save_entries(table, user_id, entries)
+        _paybacks(user_id, table, target, new_amount)
         change = _state(target)
         if _mirror_card_payment(user_id, table, category_id, entry_date, entry_date, old_amount, new_amount):
             change['card_payment'] = True
@@ -809,9 +832,10 @@ def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
     # skip
     entries.remove(target)
     _forget_entry(table, user_id, target.get('id'))
-    _apply_to_record(table, user_id, category_id, bucket_date,
+    apply_record(table, user_id, category_id, bucket_date,
                      lambda r, rs: False, also=entry_date)
     _save_entries(table, user_id, entries)
+    _paybacks(user_id, table, target, dropped=True)
     change = _state(removed=True)
     if _mirror_card_payment(user_id, table, category_id, entry_date, None, float(target.get('amount') or 0), 0):
         change['card_payment'] = True

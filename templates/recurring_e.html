@@ -1,3 +1,4 @@
+{% from '_payback_fields.html' import payback_fields -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -90,7 +91,7 @@
                             </td>
                         </tr>
                         {% endif %}
-                        <tr class="{% if record.is_raise %}recurring-raise-row{% elif loop.nextitem and loop.nextitem.is_raise %}recurring-has-raises{% endif %}{% if record.chain_state %} chain-{{ record.chain_state }}{% endif %}" data-group-key="{{ record.group_key }}" data-recurring-id="{{ record.id }}" data-category-id="{{ record.category_id }}" data-category-name="{{ record.category_name }}" data-start-date="{{ record.start_date }}" data-amount="{{ record.amount }}" data-cadence-interval="{{ record.cadence_interval }}" data-cadence-unit="{{ record.cadence_unit }}" data-weekdays="{{ record.weekdays }}" data-monthly-days="{{ record.monthly_days }}" data-yearly-day="{{ record.yearly_day }}" data-yearly-month="{{ record.yearly_month }}" data-end-date="{{ record.end_date }}" data-no-end-date="{% if record.no_end_date == 1 or record.display_end_date == 'No end date' %}1{% else %}0{% endif %}" data-wage-bill="{{ record.wage_bill }}">
+                        <tr class="{% if record.is_raise %}recurring-raise-row{% elif loop.nextitem and loop.nextitem.is_raise %}recurring-has-raises{% endif %}{% if record.chain_state %} chain-{{ record.chain_state }}{% endif %}" data-group-key="{{ record.group_key }}" data-recurring-id="{{ record.id }}" data-category-id="{{ record.category_id }}" data-category-name="{{ record.category_name }}" data-start-date="{{ record.start_date }}" data-amount="{{ record.amount }}" data-cadence-interval="{{ record.cadence_interval }}" data-cadence-unit="{{ record.cadence_unit }}" data-weekdays="{{ record.weekdays }}" data-monthly-days="{{ record.monthly_days }}" data-yearly-day="{{ record.yearly_day }}" data-yearly-month="{{ record.yearly_month }}" data-end-date="{{ record.end_date }}" data-no-end-date="{% if record.no_end_date == 1 or record.display_end_date == 'No end date' %}1{% else %}0{% endif %}" data-wage-bill="{{ record.wage_bill }}" data-paybacks='{{ record.payback_list|tojson }}'>
                             {# A scheduled price change is the same expense later on, so it does not
                                repeat the name - it says the date it takes over. Not editable
                                either: renaming from one of these rows would rename the whole
@@ -279,6 +280,8 @@
                     </div>
                 </div>
 
+                {{ payback_fields('add', currency_type) }}
+
                 <br>
                 <button type="submit">Submit</button>
             </form>            
@@ -399,6 +402,8 @@
                 </div>
 
 
+                {{ payback_fields('edit', currency_type) }}
+
                 <button type="submit" id="edit-submit">Save Changes</button>
             </form>            
         </div>        
@@ -409,6 +414,8 @@
 
     <!-- Link to the external JavaScript file -->
     <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/paybacks.js') }}"></script>
+    <script>$(function () { paybacks.attach('add'); paybacks.attach('edit'); });</script>
 
     <script>
         document.getElementById('loading-screen').style.display = 'none';
@@ -614,6 +621,7 @@
             addExpenseModal.style.display = "flex";
             // Reset form fields
             document.getElementById('add-recurring-expense-form').reset();
+            paybacks.reset('add');
             // Clear the hidden category ID
             document.getElementById('category_id_hidden').value = '';
             // Set the start_date input value to today's date
@@ -936,6 +944,7 @@
             }
 
             formData.no_end_date = $('#no-end-date-checkbox').is(':checked') ? 1 : 0;
+            paybacks.extend('add', formData);
 
             // Conditionally add the yearly fields if the cadence is set to "years"
             if ($('#cadence-unit').val() === 'years') {
@@ -1218,6 +1227,9 @@
                       + ', so the price change has to start on or before then.';
             }
             $('#edit-change-note').text(note).show();
+            // A price change is a new link of the same plan, and the plan's
+            // payers carry over to it; they are edited from the plain edit.
+            $('#edit-payback').hide();
 
             // Renaming the category from here would rename the whole chain, and the
             // type belongs to the entry rather than to one link of it - the endpoint
@@ -1242,6 +1254,7 @@
                 $('#edit-change-note').hide().text('');
                 $('#edit-category-name').prop('readonly', false);
                 $('#edit-wage-bill-select').prop('disabled', false);
+                $('#edit-payback').show();
             }
 
             // Set the min attribute for the start date to the browser's today
@@ -1332,6 +1345,11 @@
             // Set the wage_bill checkbox based on the row data
             const wageBill = row.attr('data-wage-bill');
             $('#edit-wage-bill-select').val(wageBill !== undefined ? wageBill : '1');
+
+            // Who pays it back (static/js/paybacks.js).
+            let paidBackBy = [];
+            try { paidBackBy = JSON.parse(row.attr('data-paybacks') || '[]'); } catch (e) { paidBackBy = []; }
+            paybacks.fill('edit', paidBackBy);
 
             // Open the modal
             modal.style.display = 'flex';
@@ -1482,6 +1500,7 @@
                 return;
             }
 
+            paybacks.extend('edit', formData);
             document.getElementById('loading-screen').style.display = 'flex';
             $.ajax({
                 url: '/update-recurring-expense',

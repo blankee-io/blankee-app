@@ -842,6 +842,7 @@ def _snapshot(table: str, entry: Dict[str, Any]) -> Dict[str, Any]:
         'amount': float(entry.get('amount') or 0),
         'original_amount': (float(entry['original_amount']) if entry.get('original_amount') is not None else None),
         'recurring_id': entry.get('recurring_id'),
+        'payback_of': entry.get('payback_of'),
     }
 
 
@@ -919,7 +920,7 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
     from bucket_utils import find_next_bucket_for_category, process_manual_entry_with_bucket
     snapshot = None
     try:
-        bucket = find_next_bucket_for_category(table, cid, user_id, as_of=_parse(when))
+        bucket = find_next_bucket_for_category(table, cid, user_id, as_of=_parse(when), amount=amount)
         if bucket:
             snapshot = _snapshot(table, bucket)
     except Exception as e:
@@ -936,6 +937,11 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
             'is_auto_adjustment': 0, 'pending': 1}
     if table != 'income_entries':
         data['bundle_item_id'] = None
+    elif snapshot and snapshot.get('payback_of') is not None:
+        # Money that came back for a shared bill keeps saying so (payback.py):
+        # the day view labels it, and Summary leaves it out of the category's
+        # own periods.
+        data['payback_of'] = snapshot['payback_of']
     eid = add_entry(table, data, user_id)
     if not eid:
         return None
@@ -1302,6 +1308,18 @@ def _choices(user_id: int, table: str, txn_date: str, credit_account_id: Optiona
     return out
 
 
+def _paybacks_for(user_id: int, table: str, snap: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What comes back for the bill a charge paid, for its confirmation (payback.py)."""
+    if table != 'expense_entries' or not snap:
+        return []
+    try:
+        import payback
+        return payback.for_bill(user_id, snap)
+    except Exception as e:
+        log_warning(logger, TAG, f'user {user_id}: could not read what comes back: {e}')
+        return []
+
+
 def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
     """
     The imported entries still waiting for the person, as the modal shows
@@ -1366,6 +1384,7 @@ def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
                 'category_name': names.get(cid, ''),
                 'source': _source(t.get('custom_category_confidence')),
                 'forecast': ({'amount': snap.get('amount'), 'date': snap.get('date')} if snap else None),
+                'paybacks': _paybacks_for(user_id, table, snap),
                 'choices': _choices(user_id, table, when, card_id),
             })
     items.sort(key=lambda i: (i['date'] or '', i['description']), reverse=True)
@@ -1443,11 +1462,16 @@ def _restore_forecast(user_id: int, table: str, entry_type: str, snap: Dict[str,
             'processed': 0, 'auto_confirmed': 0, 'is_auto_adjustment': 0, 'pending': 0}
     if table != 'income_entries':
         data['bundle_item_id'] = None
+    elif snap.get('payback_of') is not None:
+        # Money coming back for a shared bill (payback.py) comes back as that,
+        # and has no record of the category's to restore.
+        data['payback_of'] = snap.get('payback_of')
     eid = add_entry(table, data, user_id)
     if not eid:
         return None
     try:
-        restore_bucket_for_category_change(bucket_table, cid, origin, forecast_amount, user_id, entry_type)
+        if snap.get('payback_of') is None:
+            restore_bucket_for_category_change(bucket_table, cid, origin, forecast_amount, user_id, entry_type)
     except Exception as e:
         log_warning(logger, TAG, f'user {user_id}: could not restore the record for {table}/{cid}: {e}')
     return {'table': table, 'entry_id': int(eid), 'category_id': int(cid), 'date': back_on,
@@ -1456,7 +1480,7 @@ def _restore_forecast(user_id: int, table: str, entry_type: str, snap: Dict[str,
 
 
 def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
-            category_id: int) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+            category_id: int, paybacks: Optional[Dict[Any, Any]] = None) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """
     The person's answer for one bank row: the guessed category kept, or the
     entry moved to another.
@@ -1467,6 +1491,10 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
     choice is remembered for the merchant. Returns (ok, message, change);
     change carries 'restored' when a forecast came back, so the page can
     draw it.
+
+    paybacks: for a bill someone pays part of back, what the person says is
+    really coming back for this charge, {income category id: amount}
+    (payback.set_amounts).
     """
     import redis_manager
     from redis_crud import upsert_category_memory
@@ -1527,11 +1555,27 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
                 snap = None
         if snap:
             restored = _restore_forecast(user_id, table, entry_type, snap, amount, str(entry_id))
+            if table == 'expense_entries':
+                # Not this bill's charge after all: what comes back for it is
+                # what the plan says again.
+                try:
+                    import payback
+                    payback.reset_occurrence(user_id, snap)
+                except Exception as e:
+                    log_warning(logger, TAG, f'user {user_id}: could not reset the money coming back: {e}')
         new_snap = None
         try:
-            bucket = find_next_bucket_for_category(table, new_cid, user_id, as_of=_parse(when))
+            bucket = find_next_bucket_for_category(table, new_cid, user_id, as_of=_parse(when), amount=amount)
             if bucket:
                 new_snap = _snapshot(table, bucket)
+                owed = _owed_period(user_id, table, bucket, when)
+                if owed and not target.get('original_date'):
+                    target['original_date'] = owed
+                    redis_manager.set_table_cache(table, user_id, entries, mark_dirty=True)
+            if table == 'income_entries' and target.get('payback_of') != (new_snap or {}).get('payback_of'):
+                # Money back for a shared bill, or no longer (payback.py).
+                target['payback_of'] = (new_snap or {}).get('payback_of')
+                redis_manager.set_table_cache(table, user_id, entries, mark_dirty=True)
         except Exception as e:
             log_warning(logger, TAG, f'user {user_id}: could not look ahead at the forecast for {table}/{new_cid}: {e}')
         try:
@@ -1561,6 +1605,20 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
         row_update.update({'transaction_id': str(transaction_id), 'custom_category_suggestion': names.get(new_cid),
                            'custom_category_id': canonical, 'custom_category_type': direction})
         bulk_upsert_linked_transactions([row_update], user_id)
+
+    if paybacks and table == 'expense_entries':
+        bill = row_update.get('depleted_bucket') if moved else (row or {}).get('depleted_bucket')
+        if isinstance(bill, str):
+            try:
+                bill = json.loads(bill)
+            except ValueError:
+                bill = None
+        if bill:
+            try:
+                import payback
+                payback.set_amounts(user_id, bill, paybacks)
+            except Exception as e:
+                log_exception(logger, TAG, f'user {user_id}: saving what comes back failed: {e}')
 
     try:
         # From the statement an interest charge answers when it is earlier

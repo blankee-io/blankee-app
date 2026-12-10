@@ -2411,6 +2411,23 @@ function _bankItemHtml(item, symbol) {
             '<input type="text" class="bucket-prompt-category-input" placeholder="Type to search..."' +
                 ' autocomplete="off" aria-label="Category" value="' + _bucketEscape(item.category_name || "") + '">' +
           '</div>';
+    // A bill someone pays part of back (payback.py): what is expected back
+    // for this charge, which the person can change before confirming.
+    var back = (!parts.length && item.paybacks && item.paybacks.length)
+        ? '<div class="bucket-prompt-paybacks">' +
+            '<span class="bucket-prompt-paybacks-label">Paid back</span>' +
+            item.paybacks.map(function (p) {
+                return '<label class="bucket-prompt-payback">' +
+                         '<span class="bucket-prompt-payback-name">' + _bucketEscape(p.name) + '</span>' +
+                         '<span class="bucket-prompt-payback-field">' + symbol +
+                           '<input type="number" class="bucket-prompt-payback-amount" min="0" step="0.01"' +
+                               ' inputmode="decimal" data-category-id="' + _bucketEscape(p.category_id) + '"' +
+                               ' value="' + Number(p.amount || 0).toFixed(2) + '"' +
+                               ' aria-label="' + _bucketEscape(p.name) + ' pays back"></span>' +
+                       '</label>';
+            }).join("") +
+          '</div>'
+        : '';
     return "" +
       '<div class="bucket-prompt-item bucket-prompt-bank ' + tone + '" data-bank="1"' +
           ' data-entry-id="' + _bucketEscape(item.entry_id) + '"' +
@@ -2423,6 +2440,7 @@ function _bankItemHtml(item, symbol) {
         '</div>' +
         '<div class="bucket-prompt-meta">' + _bucketEscape(item.account_name) + ' · ' +
             _bucketEscape(item.date) + ' · <span class="bucket-prompt-source">' + source + '</span>' + note + '</div>' +
+        back +
         '<div class="bucket-prompt-actions bucket-prompt-choose">' +
           choose +
           '<input type="hidden" class="bucket-prompt-category-id" value="' + _bucketEscape(guessId) + '">' +
@@ -2928,18 +2946,36 @@ window.addEventListener("resize", function () {
     if (_bankDropdown && _bankDropdownInput) { _bankDropdownPlace(_bankDropdownInput); }
 });
 
+function _bankRowPaybacks(row, categoryId) {
+    // What the person says comes back for this charge - only for the bill
+    // the row was guessed as; filed somewhere else, the figures were not
+    // about the bill it now pays.
+    var info = _bankRowInfo(row);
+    var inputs = row.querySelectorAll(".bucket-prompt-payback-amount");
+    if (!inputs.length || String(categoryId) !== String(info.guessId)) { return null; }
+    var out = {};
+    Array.prototype.forEach.call(inputs, function (input) {
+        var v = parseFloat(input.value);
+        out[input.getAttribute("data-category-id")] = isNaN(v) || v < 0 ? 0 : v;
+    });
+    return out;
+}
+
 function categoriseBankRow(row, categoryId) {
     // One bank row answered: the guessed category kept, or another chosen.
     // Resolves to whether it was saved; the caller removes the row.
+    var body = {
+        transaction_id: row.getAttribute("data-transaction-id"),
+        entry_id: row.getAttribute("data-entry-id"),
+        entry_type: row.getAttribute("data-entry-type"),
+        category_id: categoryId
+    };
+    var paidBack = _bankRowPaybacks(row, categoryId);
+    if (paidBack) { body.paybacks = paidBack; }
     return fetch("/bank/confirm-transaction", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            transaction_id: row.getAttribute("data-transaction-id"),
-            entry_id: row.getAttribute("data-entry-id"),
-            entry_type: row.getAttribute("data-entry-type"),
-            category_id: categoryId
-        })
+        body: JSON.stringify(body)
     }).then(function (r) { return r.json(); })
       .then(function (res) {
         if (!res || res.status !== "success") {
@@ -6434,3 +6470,22 @@ function pageTurn(direction, update) {
         .then(function () {});
 }
 
+/* What the delete-category dialogs say. An income category some recurring
+   expense is paid back into (payback.py) says which, because deleting it
+   stops that money being expected. Resolves to the sentence to show. */
+window.categoryDeleteMessage = function (categoryId, categoryType) {
+    var base = 'Are you sure you want to delete this category? Past entries for this category will be added to Uncategorized and future entries will be deleted.';
+    if (categoryType !== 'income') { return Promise.resolve(base); }
+    return fetch('/api/payback/paid-into?category_id=' + encodeURIComponent(categoryId))
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+            var plans = (res && res.plans) || [];
+            if (!plans.length) { return base; }
+            var names = plans.length === 1 ? plans[0]
+                      : plans.slice(0, -1).join(', ') + ' and ' + plans[plans.length - 1];
+            return base + ' ' + names + (plans.length === 1 ? ' is' : ' are') +
+                   ' paid back into it: nothing more will be expected back for ' +
+                   (plans.length === 1 ? 'it' : 'them') + '.';
+        })
+        .catch(function () { return base; });
+};

@@ -1235,7 +1235,8 @@
         async function openCategoryDeleteModal(categoryId, categoryType) {
             const confirmed = await showConfirmModal({
                 title: 'Delete Category',
-                message: 'Are you sure you want to delete this category? Past entries for this category will be added to Uncategorized and future entries will be deleted.',
+                // Names any recurring expense paid back into it (payback.py).
+                message: await window.categoryDeleteMessage(categoryId, categoryType),
                 confirmText: 'Delete',
                 cancelText: 'Cancel',
                 danger: true

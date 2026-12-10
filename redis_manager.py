@@ -1084,7 +1084,10 @@ TEMP_ID_REFS = {
                          ('recurring_income_buckets', 'recurring_id')],
     'recurring_expense': [('expense_entries', 'recurring_id'),
                           ('recurring_expense_buckets', 'recurring_id'),
-                          ('c_payment_entries', 'recurring_id')],
+                          ('c_payment_entries', 'recurring_id'),
+                          # A forecast of money coming back names the plan
+                          # it comes back for (payback.py).
+                          ('income_entries', 'payback_of')],
     'recurring_c_expense': [('c_expense_entries', 'recurring_id'),
                             ('recurring_c_expense_buckets', 'recurring_id')],
 }
@@ -1096,6 +1099,14 @@ for _parent, _refs in TEMP_ID_REFS.items():
     _TEMP_ID_HEALS[_parent].append((_parent, 'id'))
     for _ref_table, _field in _refs:
         _TEMP_ID_HEALS[_ref_table].append((_parent, _field))
+
+
+def _int_or_none(value):
+    """An id column that may be empty - payback_of on an income entry."""
+    try:
+        return int(value) if value is not None and value != '' else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _temp_id_map_key(table: str, user_id: int) -> str:
@@ -1655,7 +1666,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             'processed': int(row.get('processed', 0)),
                             'pending': int(row.get('pending', 0)),
                             'auto_confirmed': int(row.get('auto_confirmed', 0)),
-                            'is_auto_adjustment': int(row.get('is_auto_adjustment', 0))
+                            'is_auto_adjustment': int(row.get('is_auto_adjustment', 0)),
+                            'payback_of': _int_or_none(row.get('payback_of'))
                         })
                         continue
                     
@@ -1671,7 +1683,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         int(row.get('processed', 0)),
                         int(row.get('pending', 0)),
                         int(row.get('auto_confirmed', 0)),
-                        int(row.get('is_auto_adjustment', 0))
+                        int(row.get('is_auto_adjustment', 0)),
+                        _int_or_none(row.get('payback_of'))
                     ))
                 
                 if skipped_count > 0:
@@ -1688,8 +1701,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                     
                     for entry in temp_id_entries:
                         cursor.execute("""
-                            INSERT INTO income_entries (category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            INSERT INTO income_entries (category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """, (
                             entry['category_id'],
                             entry['date'],
@@ -1701,7 +1714,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             entry['processed'],
                             entry['pending'],
                             entry['auto_confirmed'],
-                            entry['is_auto_adjustment']
+                            entry['is_auto_adjustment'],
+                            entry['payback_of']
                         ))
                         new_id = cursor.lastrowid
                         if entry['temp_id'] is None:
@@ -1734,8 +1748,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         log_info(logger, 'FLUSH_DEBUG', f"income_entries row {i}: id={data[0]}, category={data[1]}, date={data[2]}, amount={data[3]}, recurring_id={data[4]} (type: {type(data[4])}), is_bucket={data[5]}, original_amount={data[6]}, processed={data[7]}, pending={data[8]}, auto_confirmed={data[9]}, is_auto_adjustment={data[10]}")
                     
                     cursor.executemany("""
-                        INSERT INTO income_entries (id, category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        INSERT INTO income_entries (id, category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         ON DUPLICATE KEY UPDATE
                             date = VALUES(date),
                             category_id = VALUES(category_id),
@@ -1747,7 +1761,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             original_date = VALUES(original_date),
                             pending = VALUES(pending),
                             auto_confirmed = VALUES(auto_confirmed),
-                            is_auto_adjustment = VALUES(is_auto_adjustment)
+                            is_auto_adjustment = VALUES(is_auto_adjustment),
+                            payback_of = VALUES(payback_of)
                     """, batch_data)
                 
                 # Update Redis with real IDs if we inserted temp entries
@@ -2408,7 +2423,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         row.get('yearly_month'),
                         row.get('start_date'),
                         row.get('end_date'),
-                        int(row.get('wage_bill', 0))
+                        int(row.get('wage_bill', 0)),
+                        _json_or_none(row.get('paybacks'))
                     )
                     if row_id < 0:
                         temp_rows.append((row_id, values))
@@ -2418,8 +2434,9 @@ def _flush_table_unlocked(table: str, user_id: int):
                 if batch_data:
                     cursor.executemany("""
                         INSERT INTO recurring_expense (id, user_id, category_id, amount, cadence_interval, cadence_unit,
-                                                      weekdays, monthly_days, yearly_day, yearly_month, start_date, end_date, wage_bill)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                                      weekdays, monthly_days, yearly_day, yearly_month, start_date, end_date, wage_bill,
+                                                      paybacks)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         ON DUPLICATE KEY UPDATE
                             category_id = VALUES(category_id),
                             amount = VALUES(amount),
@@ -2431,15 +2448,17 @@ def _flush_table_unlocked(table: str, user_id: int):
                             yearly_month = VALUES(yearly_month),
                             start_date = VALUES(start_date),
                             end_date = VALUES(end_date),
-                            wage_bill = VALUES(wage_bill)
+                            wage_bill = VALUES(wage_bill),
+                            paybacks = VALUES(paybacks)
                     """, batch_data)
 
                 new_ids = {}  # temp_id -> the id its INSERT made
                 for temp_id, values in temp_rows:
                     cursor.execute("""
                         INSERT INTO recurring_expense (user_id, category_id, amount, cadence_interval, cadence_unit,
-                                                      weekdays, monthly_days, yearly_day, yearly_month, start_date, end_date, wage_bill)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                                      weekdays, monthly_days, yearly_day, yearly_month, start_date, end_date, wage_bill,
+                                                      paybacks)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, values)
                     new_ids[temp_id] = cursor.lastrowid
 

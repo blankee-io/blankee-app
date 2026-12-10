@@ -1,4 +1,5 @@
 {% from '_income_pay_fields.html' import income_pay_fields, income_pay_mode %}
+{% from '_payback_fields.html' import payback_fields %}
 <!-- Add Recurring Income Modal -->
 <div id="add-income-modal" class="modal">
     <div class="income-form-container">
@@ -209,6 +210,8 @@
                     <input type="number" id="expense-occurrences-count" name="occurrences_count" min="1" style="width:60px;" disabled>
                 </div>
             </div>
+
+            {{ payback_fields('modal', currency_type) }}
 
             <br>
             <button type="submit">Submit</button>
@@ -827,6 +830,7 @@
         if (event.target === modal) {
             modal.style.display = "none";
             if (resetAddModal) {
+                if (window.paybacks && modal.id === 'add-expense-modal') { paybacks.reset('modal'); }
                 document.getElementById('weekly-options').style.display = 'none';
                 document.getElementById('monthly-options').style.display = 'none';
                 document.getElementById('yearly-options').style.display = 'none';
@@ -985,6 +989,7 @@
             if (checkCategoryDuplicate(document.getElementById('expense-category_name'), typeof expenseCategories !== 'undefined' ? expenseCategories : [])) return false;
         }
         formData.no_end_date = $form.find('#expense-no-end-date-checkbox').is(':checked') ? 1 : 0;
+        if (window.paybacks) { paybacks.extend('modal', formData); }
         if ($form.find('#expense-cadence-unit').val() === 'years') {
             const yearlyDay = $form.find('#expense-yearly-day').val();
             const yearlyMonth = $form.find('#expense-yearly-month').val();
@@ -1260,9 +1265,12 @@
     // Wages calculated from pay - templates/_income_pay_fields.html. On ready:
     // this file is included before script.js and income_pay.js load.
     $(function () {
+        // Who pays a recurring expense back - templates/_payback_fields.html.
+        if (window.paybacks) { paybacks.attach('modal'); }
         if (window.incomePay) {
             incomePay.attach({prefix: 'modal', form: '#add-recurring-income-form', wageBill: '#wage-bill-select',
                               startDate: '#start_date', amount: '#amount'});
         }
     });
 </script>
+<script src="{{ url_for('static', filename='js/paybacks.js') }}"></script>

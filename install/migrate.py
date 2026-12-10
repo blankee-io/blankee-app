@@ -69,6 +69,8 @@ EXPECTED_COLUMNS = (
     ('linked_transactions', 'depleted_bucket'),
     ('linked_transactions', 'split_parts'),
     ('category_memory', 'split_lines'),
+    ('recurring_expense', 'paybacks'),
+    ('income_entries', 'payback_of'),
     ('bank_pulls', 'pull_date'),
     ('users', 'member_since'),
     ('users', 'setup_step'),

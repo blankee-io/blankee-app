@@ -23195,3 +23195,138 @@ label.loaf-holiday {
 .side-menu-legend-btn:hover {
     background-color: var(--primary-hover);
 }
+
+/* ------------------------------------------------------------------------
+   Paid back by (1.76.0) - who sends part of a recurring expense back.
+   templates/_payback_fields.html, static/js/paybacks.js, payback.py.
+   ------------------------------------------------------------------------ */
+.payback {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    margin-top: 6px;
+}
+
+.payback-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.payback-rows:empty {
+    display: none;
+}
+
+.payback-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+}
+
+/* Outranks the form's own field rule (.expense-form-container input[...]),
+   which makes every field full width with a margin under it. */
+.payback .payback-row select.payback-category {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+}
+
+.payback-amount {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+}
+
+.payback .payback-row input.payback-value {
+    flex: 0 0 76px;
+    width: 76px;
+    margin: 0;
+    text-align: right;
+}
+
+.payback .payback-row select.payback-kind {
+    flex: 0 0 56px;
+    width: 56px;
+    margin: 0;
+    text-align: center;
+}
+
+/* The monthly days' remove button, without the margins it has there. */
+.payback-row .payback-remove {
+    margin: 0;
+}
+
+/* The name asked for by "New category..." (the shared confirm dialog). */
+.generic-confirm-body .payback-new-name {
+    width: 100%;
+    padding: 10px 12px;
+    background-color: var(--white);
+    border: 1px solid var(--secondary-hover);
+    border-radius: 8px;
+    font-size: 14px;
+    box-sizing: border-box;
+}
+
+.generic-confirm-body .payback-new-name:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-lighter);
+    outline: none;
+}
+
+/* On a bank row to confirm: what comes back for the bill it paid. */
+.bucket-prompt-paybacks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 4px 0 2px;
+    color: var(--text-dark);
+    font-size: 13px;
+}
+
+.bucket-prompt-paybacks-label {
+    color: var(--secondary-dark);
+}
+
+.bucket-prompt-payback {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.bucket-prompt-payback-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.bucket-prompt-payback-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: 600;
+}
+
+.bucket-prompt-payback-amount {
+    width: 84px;
+    padding: 2px 6px;
+    border: 1px solid var(--secondary-hover);
+    border-radius: 6px;
+    background-color: var(--white);
+    color: var(--text-dark);
+    font-size: 13px;
+}
+
+/* In the day view, beside the payer's name: whose bill it comes back for. */
+.payback-note {
+    margin-left: 6px;
+    color: var(--secondary-dark);
+    font-size: 12px;
+    font-style: italic;
+    white-space: nowrap;
+}

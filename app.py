@@ -3639,8 +3639,42 @@ def dashboard_d():
         recurring_c_expense_buckets=recurring_c_expense_buckets,
         bank_sync_flags=bank_sync_flags,
         bank_last_txn_date=bank_last_txn_date,
-        bank_last_sync_date=_bank_last_sync_date()
+        bank_last_sync_date=_bank_last_sync_date(),
+        payback_labels=_payback_labels(current_user.id)
     )
+
+
+def _payback_labels(user_id):
+    """{plan id: what it is for}, so money coming back says "back from Pet Camp"."""
+    try:
+        import payback
+        return {str(k): v for k, v in payback.labels(user_id).items()}
+    except Exception as e:
+        log_error(app.logger, 'PAYBACK', f"labels for user {user_id} not read: {e}")
+        return {}
+
+
+@app.route('/api/payback/categories')
+@login_required
+def payback_categories():
+    """The income categories money paid back can go into, for the plan form."""
+    cats = _get_categories_from_redis('income_categories', current_user.id) or []
+    out = [{'id': int(c['id']), 'name': c.get('name') or ''}
+           for c in sorted(cats, key=lambda c: float(c.get('display_order') or 0))
+           if c.get('id') is not None and int(c['id']) > 0
+           and not int(c.get('is_auto_adjustment') or 0) and not int(c.get('is_system') or 0)
+           and not c.get('is_savings') and not int(c.get('hidden') or 0)]
+    return jsonify({'status': 'success', 'categories': out})
+
+
+@app.route('/api/payback/paid-into')
+@login_required
+def payback_paid_into():
+    """The plans paid back into an income category, so deleting it can warn."""
+    import payback
+    return jsonify({'status': 'success',
+                    'plans': payback.plans_paid_into(current_user.id, request.args.get('category_id'))})
+
 
 @app.route('/dashboard-d/add_entry', methods=['POST'])
 @login_required
@@ -5219,10 +5253,13 @@ def _update_entry_in_redis(table_name, user_id, category_id, entry_date, amount,
                     found = True
                     break
             else:
-                # Legacy: match by category_id + date + is_bucket
+                # Legacy: match by category_id + date + is_bucket. Never money
+                # coming back for a shared bill (payback.py): it can sit on the
+                # category's own day without being the category's forecast.
                 if (int(entry.get('category_id', 0)) == int(category_id) and 
                     entry.get('date') == entry_date_str and
-                    bool(entry.get('is_bucket', 0)) == bool(is_bucket)):
+                    bool(entry.get('is_bucket', 0)) == bool(is_bucket) and
+                    not entry.get('payback_of')):
                     # Update existing entry
                     entry['amount'] = float(amount)
                     if processed is not None:
@@ -5481,7 +5518,10 @@ def _delete_entry_in_redis(table_name, user_id, category_id, start_date, end_dat
                 # Legacy: match by category + date range
                 entry_cat = int(entry.get('category_id', 0))
                 entry_date = entry.get('date', '')
-                should_delete = (entry_cat == int(category_id) and start_date_str <= entry_date <= end_date_str)
+                # Money coming back for a shared bill (payback.py) is that
+                # plan's, not this category's, and is left alone.
+                should_delete = (entry_cat == int(category_id) and start_date_str <= entry_date <= end_date_str
+                                 and not entry.get('payback_of'))
             
             if should_delete:
                 # This entry is being deleted
@@ -5963,6 +6003,10 @@ def _update_recurring_in_redis(table_name, user_id, recurring_data):
                     # Preserve category_name if not provided in update
                     if 'category_name' not in recurring_data and 'category_name' in row:
                         recurring_data['category_name'] = row['category_name']
+                    # And who pays it back (payback.py): every caller that
+                    # rebuilds a link from its form fields would drop them.
+                    if 'paybacks' not in recurring_data and 'paybacks' in row:
+                        recurring_data['paybacks'] = row['paybacks']
                     rows[i] = recurring_data
                     found = True
                     break
@@ -10571,6 +10615,12 @@ def delete_income_category():
             except Exception as e:
                 pass
 
+        # No plan pays back into it any more (payback.py). The page warned.
+        try:
+            import payback
+            payback.forget_category(current_user.id, category_id)
+        except Exception as e:
+            log_error(app.logger, 'INCOME', f"payers on category {category_id} not removed: {e}")
         
         return jsonify({'status': 'success'})
 
@@ -18416,8 +18466,9 @@ def confirm_transaction():
     except (TypeError, ValueError):
         return jsonify({'status': 'error', 'message': 'Invalid ID format'}), 400
     try:
+        paybacks = data.get('paybacks') if isinstance(data.get('paybacks'), dict) else None
         ok, message, change = bank_import.confirm(current_user.id, str(transaction_id), entry_id,
-                                                  entry_type, category_id)
+                                                  entry_type, category_id, paybacks=paybacks)
     except Exception as e:
         log_exception(app.logger, 'CONFIRM_TXN', f"user {current_user.id}: {e}")
         return jsonify({'status': 'error', 'message': _client_error(e)}), 500
@@ -22955,6 +23006,9 @@ def recurring_expense():
             record['yearly_day'], 
             record['yearly_month']
         )
+        # Who pays it back, for the edit form (payback.py).
+        import payback
+        record['payback_list'] = payback.payers(current_user.id, record.get('id'))
         # Check if the end_date equals 'no_end_date'
         if record['end_date'] == no_end_date.strftime('%Y-%m-%d'):
             record['display_end_date'] = 'No end date'
@@ -23010,7 +23064,7 @@ def recurring_expense():
 
 def _start_recurring_expense(user_id, category_id, category_name, amount, cadence_interval, cadence_unit,
                              start_date, end_date, no_end_date=0, weekdays=None, monthly_days=None,
-                             yearly_day=None, yearly_month=None, wage_bill=0):
+                             yearly_day=None, yearly_month=None, wage_bill=0, paybacks=None):
     """
     A recurring expense on a category that exists: the record, every forecast
     it makes, and - when the category is a card's payment category - the
@@ -23033,7 +23087,8 @@ def _start_recurring_expense(user_id, category_id, category_name, amount, cadenc
         'start_date': start_date,
         'end_date': end_date,
         'no_end_date': no_end_date,
-        'wage_bill': wage_bill
+        'wage_bill': wage_bill,
+        'paybacks': paybacks or None
     }
     _update_recurring_in_redis('recurring_expense', user_id, recurring_data)
 
@@ -23089,6 +23144,12 @@ def add_recurring_expense():
         return jsonify({'status': 'error', 'message': 'Missing category name or ID'}), 400
     if not all([amount, cadence_interval, cadence_unit, start_date, end_date]):
         return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
+
+    # Who pays part of it back (payback.py).
+    import payback
+    paybacks, payback_error = payback.clean(current_user.id, data.get('paybacks'))
+    if payback_error:
+        return jsonify({'status': 'error', 'message': payback_error}), 400
 
     try:
         if category_id:
@@ -23152,7 +23213,7 @@ def add_recurring_expense():
             current_user.id, category_id, category_name, amount, cadence_interval, cadence_unit,
             start_date, end_date, no_end_date=no_end_date, weekdays=weekdays,
             monthly_days=monthly_days, yearly_day=yearly_day, yearly_month=yearly_month,
-            wage_bill=wage_bill)
+            wage_bill=wage_bill, paybacks=paybacks)
 
         # Write it through before answering, so the page that reloads next gets
         # REAL ids rather than the negative temporary ones.
@@ -23352,6 +23413,13 @@ def generate_expense_entries(recurring_id, category_id, amount, cadence_interval
         else:
             break
 
+    # Money someone sends back for this plan follows its forecasts (payback.py).
+    try:
+        import payback
+        payback.sync_plan(user_id, recurring_id, since=start_date_str)
+    except Exception as e:
+        log_error(app.logger, 'GEN_EXPENSE_ENTRIES', f"paybacks for plan {recurring_id} not synced: {e}")
+
 @app.route('/delete-recurring-expense', methods=['POST'])
 @login_required
 def delete_recurring_expense():
@@ -23391,6 +23459,11 @@ def delete_recurring_expense():
         # single-link case below is untouched.
         healed = _delete_chain_link('expense', current_user.id, int(category_id), recurring_id)
         if healed:
+            try:
+                import payback
+                payback.drop_plan(current_user.id, recurring_id)
+            except Exception as e:
+                log_error(app.logger, 'EXPENSE', f"paybacks for plan {recurring_id} not dropped: {e}")
             _recalc_payment_card(current_user.id, 'expense', category_id,
                                  _user_today_for(current_user.id))
             return jsonify({'status': 'success', 'message': healed})
@@ -23450,6 +23523,13 @@ def delete_recurring_expense():
         stop_ids = {int(recurring_id)} | {int(link.get('id')) for link in
                                           _recurring_chain('expense', current_user.id, int(category_id))}
         for stop_id in stop_ids:
+            # What was to come back for it from today on goes with it
+            # (payback.py); what is owed for earlier charges stays.
+            try:
+                import payback
+                payback.drop_plan(current_user.id, stop_id)
+            except Exception as e:
+                log_error(app.logger, 'EXPENSE', f"paybacks for plan {stop_id} not dropped: {e}")
             _delete_recurring_in_redis('recurring_expense', current_user.id, stop_id)
             # 3b. Clean up any associated mismatch record
             try:
@@ -23599,6 +23679,15 @@ def update_recurring_expense_inner(data, user_id):
         if not all([recurring_id, category_name, amount, cadence_interval, cadence_unit, start_date, end_date]):
             return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
 
+        # Who pays part of it back (payback.py) - only when the form sent it;
+        # a caller that does not know about payers leaves them as they are.
+        import payback
+        new_paybacks = None
+        if 'paybacks' in data:
+            new_paybacks, payback_error = payback.clean(user_id, data.get('paybacks'))
+            if payback_error:
+                return jsonify({'status': 'error', 'message': payback_error}), 400
+
         # Ensure that the start date is today or later
         # Today where the user is, not where the server is. datetime.today() is
         # the server's date, and a server ahead of the user - UTC against the
@@ -23686,8 +23775,13 @@ def update_recurring_expense_inner(data, user_id):
             'no_end_date': no_end_date,
             'wage_bill': wage_bill
         }
+        if 'paybacks' in data:
+            recurring_data['paybacks'] = new_paybacks or None
         
         _update_recurring_in_redis('recurring_expense', user_id, recurring_data)
+        if 'paybacks' in data:
+            # The category's other links - scheduled changes - pay back alike.
+            payback.share_with_chain(user_id, category_id, recurring_id, new_paybacks)
 
         # Step 3: Delete old expense entries for today and the future from Redis
         _delete_entry_in_redis('expense_entries', user_id, category_id, today, date(9999, 12, 31))

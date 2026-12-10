@@ -8,6 +8,25 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.76.0 — 2026-12-09
+
+### Added
+
+- **Paid back by.** A recurring expense can name who pays part of it back:
+  an income category the money comes into, and a share of each occurrence
+  (50%) or a fixed amount - more than one person if it is shared further.
+  The plan keeps its full cost, because that is what leaves the account, and
+  each payer's part is forecast as income on the same day. It waits like a
+  bill until it arrives, whatever kind of income its category is.
+- When a bill's charge comes in, a share follows what it really cost: 50% of
+  a $1,150 charge expects $575. Confirming the charge shows what is expected
+  back and takes what is really coming instead.
+- Money coming in settles whichever forecast its amount is closest to, so a
+  payer's share and their own regular income in the same category are told
+  apart. The day view marks it "back from" the bill; Summary keeps it out of
+  the category's own periods.
+- Deleting an income category something is paid back into says so first.
+
 ## 1.75.1 — 2026-12-09
 
 ### Fixed

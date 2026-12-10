@@ -304,6 +304,10 @@ def next_period_after(user_id, table, category_id, period, entries=None):
                 continue
         except (TypeError, ValueError):
             continue
+        if e.get('payback_of'):
+            # Money coming back for someone else's plan (payback.py), not one
+            # of this category's periods.
+            continue
         p = _period_date(e)
         if p and p > period:
             later.append(p)
@@ -358,7 +362,7 @@ def income_still_owed(user_id, category_id, entry, on, entries=None):
     return nxt is not None and nxt > on
 
 
-def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, as_of=None):
+def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, as_of=None, amount=None):
     """
     Find the bucket entry a manual entry should deplete.
 
@@ -422,6 +426,10 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
             had already stepped past the bucket it belonged to. Typed
             entries leave it unset; for them today is the entry's day.
 
+        amount: What came in, when the caller knows it. Income forecasts of
+            money coming back for a shared bill (payback.py) are only
+            matched by amount, so without it they are never chosen.
+
     Returns:
         Dictionary with bucket entry data, or None if no reducible bucket exists
     """
@@ -448,6 +456,7 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
         return None
 
     candidates = []
+    paybacks = []  # money coming back for a shared bill - see payback.py
     for entry in entries:
         if (entry.get('category_id') == int(category_id) and
                 entry.get('is_bucket') == 1 and
@@ -459,6 +468,9 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
                 except ValueError:
                     continue
             if entry_date is None:
+                continue
+            if entry.get('payback_of'):
+                paybacks.append((entry_date, entry))
                 continue
             candidates.append((entry_date, entry))
 
@@ -520,6 +532,25 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
                              f"already spent, so nothing here is depleted")
                     chosen = None
                     which = 'upcoming (this period already spent)'
+
+    # Money coming back for a bill someone shares (payback.py) is expected
+    # beside the category's own forecasts, and a payment settles whichever of
+    # them its amount is closest to: a $560 Venmo is the Pet Camp half, a $410
+    # one the month's own. Near means owed already or due within a bill's
+    # fortnight; a tie goes to the older one.
+    if paybacks and amount is not None:
+        try:
+            want = float(amount)
+        except (TypeError, ValueError):
+            want = None
+        horizon = today + timedelta(days=15)
+        near = [p for p in paybacks if (_period_date(p[1]) or p[0]) <= horizon]
+        if want is not None and near:
+            options = near + ([chosen] if chosen is not None else [])
+            chosen = min(options, key=lambda p: (abs(float(p[1].get('amount') or 0) - want),
+                                                 _period_date(p[1]) or p[0]))
+            if chosen[1].get('payback_of'):
+                which = 'money coming back, closest amount'
 
     if chosen is None:
         log_info(logger, 'FIND_NEXT_BUCKET',
@@ -1556,10 +1587,18 @@ def process_manual_entry_with_bucket(table, category_id, entry_date, entry_amoun
     # as_of: see find_next_bucket_for_category. The importer passes the
     # transaction's date so the bucket is chosen from that day, not this one.
     bucket = find_next_bucket_for_category(table, category_id, user_id,
-                                           wage_bill=wage_bill, as_of=as_of)
+                                           wage_bill=wage_bill, as_of=as_of, amount=entry_amount)
     
     log_info(logger, 'BUCKET_DEBUG', f"Found next bucket: {bucket}")
-    
+
+    if bucket and bucket.get('payback_of'):
+        # Money coming back for a shared bill (payback.py): settled whole, like
+        # a bill. It keeps no record - the records are the category's own
+        # periods, and this is not one of them.
+        subtract_from_bucket(table, bucket['id'], Decimal(str(bucket.get('amount', 0))), user_id)
+        log_info(logger, 'BUCKET_DEBUG', f"Settled money coming back {bucket['id']} for plan {bucket.get('payback_of')}")
+        return
+
     if bucket:
         # First subtract from the bucket RECORD (tracks overspending)
         from recurring_bucket_manager import subtract_from_bucket_record_by_category_date, get_bucket_table_for_entry_table, get_bucket_record_by_category_date
@@ -1625,6 +1664,15 @@ def process_manual_entry_with_bucket(table, category_id, entry_date, entry_amoun
                     redis_manager._redis_client.sadd(f"pending_deletes:{table}:{user_id}", str(bucket['id']))
                     redis_manager._redis_client.expire(f"pending_deletes:{table}:{user_id}", 604800)
                     log_info(logger, 'BUCKET_DEBUG', f"Forced bucket entry deletion complete")
+
+        # A bill someone pays part of back: their share follows what it
+        # really cost (payback.py).
+        if table == 'expense_entries' and wage_bill:
+            try:
+                import payback
+                payback.follow_charge(user_id, bucket, entry_amount)
+            except Exception as e:
+                log_warning(logger, 'BUCKET_DEBUG', f"Could not update the money coming back: {e}")
     else:
         # No bucket entry found — but there may be a bucket RECORD for the entry's period
         # (e.g., bucket entry was cleaned up by nightly sync but record still shows full amount)
@@ -1765,6 +1813,7 @@ def restore_bucket_for_deleted_entry_v2(table, category_id, deleted_entry_amount
                 for entry in entries:
                     if (entry.get('category_id') == int(category_id) and
                         entry.get('is_bucket') == 1 and
+                        not entry.get('payback_of') and
                         entry.get('date') == bucket_date.isoformat()):
                         bucket_entry = entry
                         break

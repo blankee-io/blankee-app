@@ -1,0 +1,15 @@
+{# "Paid back by" - who sends part of a recurring expense back (1.76.0).
+
+   The plan keeps its full cost; each payer's share is forecast as income in
+   the category chosen for it, on the same day, and waits like a bill until it
+   comes in. One macro per form, told its prefix ('add', 'edit', 'modal') so
+   two forms on a page do not share ids. static/js/paybacks.js draws the rows
+   - paybacks.attach() per form - and payback.py is the server side. #}
+{% macro payback_fields(prefix, currency_type) %}
+{% set currency = "$" if currency_type == "USD" else "€" if currency_type == "EUR" else currency_type %}
+<div class="payback" id="{{ prefix }}-payback" data-currency="{{ currency }}">
+    <label>Paid back by<span class="info-tip" tabindex="0"><i class="fa-solid fa-circle-info"></i><span class="info-tip-text">Someone who pays part of this back. The forecast stays at the full cost, because that is what leaves your account; what they send back is forecast as income in the category you choose, on the same day, and waits like a bill until it arrives. A share follows the real charge when it comes in, and you can say what is really coming back when you confirm it.</span></span></label>
+    <div class="payback-rows" id="{{ prefix }}-payback-rows"></div>
+    <button type="button" class="add-day-btn payback-add" id="{{ prefix }}-payback-add">+ Someone pays part back</button>
+</div>
+{% endmacro %}

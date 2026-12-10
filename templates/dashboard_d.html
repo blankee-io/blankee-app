@@ -148,6 +148,9 @@
 
         const expenseCategories = {{ expense_categories | tojson }};
         const incomeCategories = {{ income_categories | tojson }};
+        // {plan id: what it pays for} - money coming back for a shared bill
+        // says "back from Pet Camp" (payback.py).
+        const paybackLabels = {{ (payback_labels or {}) | tojson }};
         const currencyType = "{{ currency_type }}";
         const currencySymbols = { USD: "$", EUR: "€" };
         const currencySymbol = currencySymbols[currencyType] || currencyType;
@@ -993,7 +996,10 @@
                     const isBundle = catObj && catObj.is_bundle;
                     const isStartingBalance = entry.category_name === 'Starting Balance' || (catObj && catObj.name === 'Starting Balance');
                     const isBankLocked = isEntryLockedByBankSync(date, entry.category_id, 'income');
-                    const isReadonly = isBundle || isStartingBalance || isBankLocked;
+                    // Money coming back for a shared bill belongs to that plan:
+                    // it is changed where the bill is, not here (payback.py).
+                    const paybackFor = entry.payback_of ? (paybackLabels[String(entry.payback_of)] || '') : null;
+                    const isReadonly = isBundle || isStartingBalance || isBankLocked || paybackFor !== null;
                     let iconHtml = '<i class="fa-regular fa-folder category-icon"></i>';
                     if (isStartingBalance) {
                         iconHtml = '<i class="fa-solid fa-flag-checkered category-icon"></i>';
@@ -1013,6 +1019,7 @@
                         <div class="dashboard-d-label-cell">
                             ${iconHtml}
                             ${escapeHtml(entry.category_name)}
+                            ${paybackFor !== null ? `<span class="payback-note">${paybackFor ? 'back from ' + escapeHtml(paybackFor) : 'paid back'}</span>` : ''}
                         </div>
                         <div class="dashboard-d-amount-cell ${paidClass}" ${paidTitle ? `title="${paidTitle}"` : ''}>
                             <input type="text"

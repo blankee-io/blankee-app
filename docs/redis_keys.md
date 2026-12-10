@@ -21,10 +21,10 @@ A user's lists live for `CACHE_TTL` (600s) from their last refresh - longer than
 | `expense_categories:v1:{user_id}` | STRING (JSON array) | Expense category definitions |
 | `expense_category_groups:v1:{user_id}` | STRING (JSON array) | Expense category groups |
 | `c_expense_category_groups:v1:{user_id}` | STRING (JSON array) | Credit account expense category groups (mirrors expense_category_groups via source_group_id) |
-| `income_entries:v1:{user_id}` | STRING (JSON array) | All income entries |
+| `income_entries:v1:{user_id}` | STRING (JSON array) | All income entries. `payback_of` names the recurring_expense a forecast of money coming back is for (payback.py) |
 | `expense_entries:v1:{user_id}` | STRING (JSON array) | All expense entries |
 | `recurring_income:v1:{user_id}` | STRING (JSON array) | Recurring income templates |
-| `recurring_expense:v1:{user_id}` | STRING (JSON array) | Recurring expense templates |
+| `recurring_expense:v1:{user_id}` | STRING (JSON array) | Recurring expense templates. `paybacks` lists who pays part of each occurrence back (payback.py) |
 | `recurring_c_expense:v1:{user_id}` | STRING (JSON array) | Recurring credit expense templates |
 | `recurring_income_buckets:v1:{user_id}` | STRING (JSON array) | Bucket records for recurring income |
 | `recurring_expense_buckets:v1:{user_id}` | STRING (JSON array) | Bucket records for recurring expenses |
