@@ -8,6 +8,14 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.77.1 — 2026-12-13
+
+### Fixed
+
+- A phone the push relay no longer knows is dropped from the account. It was
+  tried again, and refused, with every notification. One still in use
+  registers itself again when the app is opened.
+
 ## 1.77.0 — 2026-12-13
 
 ### Added

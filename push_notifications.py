@@ -266,6 +266,27 @@ def _forget_device(user_id, token, why):
         log_warning(logger, 'PUSH', f"Could not drop a dead device token for user {user_id}: {exc}")
 
 
+def _relay_lost_device(response):
+    """
+    Why the relay will never reach this device again, or None. 410 is Apple
+    saying it is gone. A 404 naming the token is the relay having forgotten it
+    already: it tells one caller 410 and then drops the device, so a second
+    registration, or a server that missed that answer, only ever hears this.
+    A bare 404 is not that - a relay older than /v1/badge gives one for a
+    device that is well. A phone still in use registers again when its app is
+    next opened.
+    """
+    if response.status_code == 410:
+        return 'relay says the device is gone'
+    if response.status_code == 404:
+        try:
+            if (response.json() or {}).get('error') == 'unknown_token':
+                return 'relay does not know the device'
+        except Exception:
+            pass
+    return None
+
+
 def _push_via_relay(relay, user_id, devices, notification_id, kind):
     """The relay half of push_to_user. A device the phone never registered
     with the relay (no secret stored) is skipped, not an error: an older app,
@@ -284,8 +305,8 @@ def _push_via_relay(relay, user_id, devices, notification_id, kind):
             return sent
         if response.status_code == 200:
             sent += 1
-        elif response.status_code == 410:
-            _forget_device(user_id, token, 'relay says the device is gone')
+        elif _relay_lost_device(response):
+            _forget_device(user_id, token, _relay_lost_device(response))
         else:
             detail = None
             try:
@@ -387,8 +408,8 @@ def _send_badge_now(user_id):
                 break
             if response.status_code == 200:
                 sent += 1
-            elif response.status_code == 410:
-                _forget_device(user_id, token, 'relay says the device is gone')
+            elif _relay_lost_device(response):
+                _forget_device(user_id, token, _relay_lost_device(response))
             else:
                 # 404 from a relay older than /v1/badge too: the icon simply
                 # waits for the app, as it did before.
