@@ -27,7 +27,8 @@ this file; the admin console links to it, it does not read it.
 
 ### Changed
 
-- In "Did these come through?" the Split button is a pair of scissors.
+- In "Did these come through?" the Split button is a pair of scissors, and
+  Confirm has a line of its own under the category.
 - Money coming in settles a payback only when it is close to it - within a
   quarter of it, or $5. A small payment used to settle a large one whenever
   nothing else was expected.

@@ -19596,8 +19596,13 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
 }
 
 .bucket-prompt-picker {
-    flex: 1 1 110px;    /* beside two buttons and Confirm, on one line */
+    flex: 1 1 110px;    /* beside the two icon buttons, on one line */
     min-width: 0;
+}
+
+/* Confirm answers for the whole row, so it has a line of its own. */
+.bucket-prompt-choose .bucket-prompt-yes {
+    flex: 1 1 100%;
 }
 
 /* The field every category picker in the app has, sized to the row. */
@@ -19621,7 +19626,7 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
 
 /* A charge split on arrival: its lines, where the category field would be. */
 .bucket-prompt-parts {
-    flex: 1 1 100%;
+    flex: 1 1 110px;    /* the scissors sit beside the lines */
     min-width: 0;
     margin: 0;
     padding: 0;
