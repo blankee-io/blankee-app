@@ -67,6 +67,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+import payback
 from db_connections import get_db_pool
 from log_config import get_logger, log_info, log_error, log_warning, log_exception
 
@@ -843,6 +844,7 @@ def _snapshot(table: str, entry: Dict[str, Any]) -> Dict[str, Any]:
         'original_amount': (float(entry['original_amount']) if entry.get('original_amount') is not None else None),
         'recurring_id': entry.get('recurring_id'),
         'payback_of': entry.get('payback_of'),
+        'payback_entry': entry.get('payback_entry'),
     }
 
 
@@ -937,11 +939,11 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
             'is_auto_adjustment': 0, 'pending': 1}
     if table != 'income_entries':
         data['bundle_item_id'] = None
-    elif snapshot and snapshot.get('payback_of') is not None:
+    elif snapshot and payback.is_payback(snapshot):
         # Money that came back for a shared bill keeps saying so (payback.py):
         # the day view labels it, and Summary leaves it out of the category's
         # own periods.
-        data['payback_of'] = snapshot['payback_of']
+        data['payback_of'], data['payback_entry'] = snapshot['payback_of'], snapshot['payback_entry']
     eid = add_entry(table, data, user_id)
     if not eid:
         return None
@@ -1200,7 +1202,12 @@ def _owed_period(user_id: int, table: str, forecast: Optional[Dict[str, Any]], w
     entry counts there (original_date) and not in the period the money
     happened to land in. On BA-01 a Nov 12 payment that arrived on the 16th
     showed on Summary as December's (2026-12-09). None for anything else.
+
+    Money coming back for a shared bill keeps the occurrence it was for, early
+    or late: that is how the bill, charged afterwards, knows its half has come.
     """
+    if table == 'income_entries' and forecast and forecast.get('payback_of'):
+        return _iso(forecast.get('original_date')) or _iso(forecast.get('date'))
     if table != 'income_entries' or not forecast or not _is_allowance(user_id, table, forecast):
         return None
     period = _iso(forecast.get('original_date')) or _iso(forecast.get('date'))
@@ -1320,6 +1327,16 @@ def _paybacks_for(user_id: int, table: str, snap: Optional[Dict[str, Any]]) -> L
         return []
 
 
+def _back_for(user_id: int, entry_type: str, entry_id: Any) -> List[Dict[str, Any]]:
+    """What was set to come back for this charge itself, and what has (payback.py)."""
+    try:
+        import payback
+        return payback.lines_for(user_id, entry_type, entry_id, plan=False)
+    except Exception as e:
+        log_warning(logger, TAG, f'user {user_id}: could not read what comes back for {entry_id}: {e}')
+        return []
+
+
 def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
     """
     The imported entries still waiting for the person, as the modal shows
@@ -1385,6 +1402,7 @@ def pending_bank_items(user_id: int) -> List[Dict[str, Any]]:
                 'source': _source(t.get('custom_category_confidence')),
                 'forecast': ({'amount': snap.get('amount'), 'date': snap.get('date')} if snap else None),
                 'paybacks': _paybacks_for(user_id, table, snap),
+                'back': _back_for(user_id, entry_type, e.get('id')),
                 'choices': _choices(user_id, table, when, card_id),
             })
     items.sort(key=lambda i: (i['date'] or '', i['description']), reverse=True)
@@ -1462,15 +1480,15 @@ def _restore_forecast(user_id: int, table: str, entry_type: str, snap: Dict[str,
             'processed': 0, 'auto_confirmed': 0, 'is_auto_adjustment': 0, 'pending': 0}
     if table != 'income_entries':
         data['bundle_item_id'] = None
-    elif snap.get('payback_of') is not None:
+    elif payback.is_payback(snap):
         # Money coming back for a shared bill (payback.py) comes back as that,
         # and has no record of the category's to restore.
-        data['payback_of'] = snap.get('payback_of')
+        data['payback_of'], data['payback_entry'] = snap.get('payback_of'), snap.get('payback_entry')
     eid = add_entry(table, data, user_id)
     if not eid:
         return None
     try:
-        if snap.get('payback_of') is None:
+        if not payback.is_payback(snap):
             restore_bucket_for_category_change(bucket_table, cid, origin, forecast_amount, user_id, entry_type)
     except Exception as e:
         log_warning(logger, TAG, f'user {user_id}: could not restore the record for {table}/{cid}: {e}')
@@ -1571,11 +1589,15 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
                 owed = _owed_period(user_id, table, bucket, when)
                 if owed and not target.get('original_date'):
                     target['original_date'] = owed
-                    redis_manager.set_table_cache(table, user_id, entries, mark_dirty=True)
-            if table == 'income_entries' and target.get('payback_of') != (new_snap or {}).get('payback_of'):
-                # Money back for a shared bill, or no longer (payback.py).
-                target['payback_of'] = (new_snap or {}).get('payback_of')
-                redis_manager.set_table_cache(table, user_id, entries, mark_dirty=True)
+            if table == 'income_entries':
+                # Money back for a shared bill or charge, or no longer (payback.py).
+                for field in ('payback_of', 'payback_entry'):
+                    target[field] = (new_snap or {}).get(field)
+                # This entry only, in the list as it is now: `entries` was read
+                # before the old category's forecast was put back, and saving
+                # it took that forecast out of the budget again.
+                bank_split._patch(user_id, table, target.get('id'), original_date=target.get('original_date'),
+                                  payback_of=target['payback_of'], payback_entry=target['payback_entry'])
         except Exception as e:
             log_warning(logger, TAG, f'user {user_id}: could not look ahead at the forecast for {table}/{new_cid}: {e}')
         try:

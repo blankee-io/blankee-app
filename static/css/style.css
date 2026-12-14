@@ -19596,7 +19596,7 @@ body:has(#bmc-iframe[style*="scale(1)"]) #bmc-close-btn {
 }
 
 .bucket-prompt-picker {
-    flex: 1 1 160px;
+    flex: 1 1 110px;    /* beside two buttons and Confirm, on one line */
     min-width: 0;
 }
 
@@ -23389,4 +23389,97 @@ label.loaf-holiday {
     font-size: 12px;
     font-style: italic;
     white-space: nowrap;
+}
+
+/* The same rows in a dialog of their own, for one charge (paybacks.charge):
+   each with the day the money is due, under it. */
+.payback-charge .payback-row {
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--secondary-lighter);
+}
+
+.payback-charge select,
+.payback-charge input {
+    height: 38px;
+    padding: 0 10px;
+    border: 1px solid var(--secondary-hover);
+    border-radius: 8px;
+    background-color: var(--white);
+    color: var(--text-dark);
+    font-family: inherit;
+    font-size: 14px;
+    box-sizing: border-box;
+    outline: none;
+}
+
+.payback-charge select:focus,
+.payback-charge input:focus {
+    border-color: var(--primary);
+}
+
+.payback-charge .payback-row select.payback-category {
+    flex: 1 1 0;
+}
+
+.payback-when {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--secondary-dark);
+    font-size: 13px;
+}
+
+.payback-came {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--text-dark);
+    font-size: 13px;
+}
+
+.payback-came:empty {
+    display: none;
+}
+
+/* The split and paid-back buttons on a bank row to confirm. */
+.bucket-prompt-icon-btn {
+    flex-shrink: 0;
+    width: 34px;
+    height: 32px;
+    padding: 0;
+    color: var(--secondary-dark);
+}
+
+.bucket-prompt-icon-on {
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.bucket-prompt-payback-line {
+    font-weight: 600;
+}
+
+.bucket-prompt-parts li {
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.bucket-prompt-parts .bucket-prompt-part-name {
+    flex: 1 1 0;
+}
+
+.bucket-prompt-parts .bucket-prompt-paybacks {
+    flex: 1 1 100%;
+    margin: 0 0 6px;
+}
+
+/* The two side by side on the daily view. */
+.dashboard-d-bank-btns {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
 }

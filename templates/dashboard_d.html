@@ -148,9 +148,10 @@
 
         const expenseCategories = {{ expense_categories | tojson }};
         const incomeCategories = {{ income_categories | tojson }};
-        // {plan id: what it pays for} - money coming back for a shared bill
-        // says "back from Pet Camp" (payback.py).
-        const paybackLabels = {{ (payback_labels or {}) | tojson }};
+        // {plan id or charge: what it pays for} - money coming back for a
+        // shared bill says "back from Pet Camp" (payback.py). On window: each
+        // refetch brings its own (fetchDashboardDData).
+        window.paybackLabels = {{ (payback_labels or {}) | tojson }};
         const currencyType = "{{ currency_type }}";
         const currencySymbols = { USD: "$", EUR: "€" };
         const currencySymbol = currencySymbols[currencyType] || currencyType;
@@ -998,7 +999,8 @@
                     const isBankLocked = isEntryLockedByBankSync(date, entry.category_id, 'income');
                     // Money coming back for a shared bill belongs to that plan:
                     // it is changed where the bill is, not here (payback.py).
-                    const paybackFor = entry.payback_of ? (paybackLabels[String(entry.payback_of)] || '') : null;
+                    const paybackKey = entry.payback_entry || entry.payback_of;
+                    const paybackFor = paybackKey ? (window.paybackLabels[String(paybackKey)] || '') : null;
                     const isReadonly = isBundle || isStartingBalance || isBankLocked || paybackFor !== null;
                     let iconHtml = '<i class="fa-regular fa-folder category-icon"></i>';
                     if (isStartingBalance) {
@@ -3067,6 +3069,7 @@ function updateLocalEntryAfterAdd(entryType, formData, isAdd = false, updatedBuc
                         window.incomeEntries = response.income_entries;
                         window.expenseEntries = response.expense_entries;
                         window.c_expense_entries = response.c_expense_entries;
+                        window.paybackLabels = response.payback_labels || {};
                         if (typeof callback === "function") callback();
                     } else {
                     }

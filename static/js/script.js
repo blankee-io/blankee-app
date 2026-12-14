@@ -2363,6 +2363,41 @@ function _bucketItemHtml(item, symbol) {
       '</div>';
 }
 
+function _bankIconButton(action, icon, says, on) {
+    return '<button type="button" class="bucket-prompt-btn bucket-prompt-icon-btn' +
+        (on ? ' bucket-prompt-icon-on' : '') + '" data-action="' + action + '" title="' + says + '"' +
+        ' aria-label="' + says + '"><i class="fa-solid ' + icon + '"></i></button>';
+}
+
+function _paybackButton(on) {
+    return _bankIconButton("payback", "fa-people-arrows",
+                           on ? "Change who pays this back" : "Somebody pays part of this back", on);
+}
+
+function _paidBackHtml(planned, back, symbol) {
+    // What comes back for a charge: a plan's halves in fields, changed with
+    // the confirmation (payback.set_amounts), and what was set for the charge
+    // itself, or has come, in words - its button changes those.
+    planned = planned || []; back = back || [];
+    if (!planned.length && !back.length) { return ''; }
+    return '<div class="bucket-prompt-paybacks">' +
+        '<span class="bucket-prompt-paybacks-label">Paid back</span>' +
+        planned.map(function (p) {
+            return '<label class="bucket-prompt-payback">' +
+                     '<span class="bucket-prompt-payback-name">' + _bucketEscape(p.name) + '</span>' +
+                     '<span class="bucket-prompt-payback-field">' + symbol +
+                       '<input type="number" class="bucket-prompt-payback-amount" min="0" step="0.01"' +
+                           ' inputmode="decimal" data-category-id="' + _bucketEscape(p.category_id) + '"' +
+                           ' value="' + Number(p.amount || 0).toFixed(2) + '"' +
+                           ' aria-label="' + _bucketEscape(p.name) + ' pays back"></span>' +
+                   '</label>';
+        }).join("") +
+        back.map(function (l) {
+            return '<span class="bucket-prompt-payback-line">' + _bucketEscape(paybacks.says(l, symbol)) + '</span>';
+        }).join("") +
+      '</div>';
+}
+
 function _bankItemHtml(item, symbol) {
     // A row from the bank. The money has moved, so the only question is
     // which category it was: the guess fills the field, the same category
@@ -2404,8 +2439,11 @@ function _bankItemHtml(item, symbol) {
     var parts = item.split || [];
     var choose = parts.length
         ? '<ul class="bucket-prompt-parts">' + parts.map(function (p) {
-              return '<li><span class="bucket-prompt-part-name">' + _bucketEscape(p.category_name) + '</span>' +
-                     '<span class="bucket-prompt-part-amount">' + symbol + Number(p.amount).toFixed(2) + '</span></li>';
+              return '<li data-payback-entry="' + _bucketEscape(p.entry_id) + '">' +
+                     '<span class="bucket-prompt-part-name">' + _bucketEscape(p.category_name) + '</span>' +
+                     '<span class="bucket-prompt-part-amount">' + symbol + Number(p.amount).toFixed(2) + '</span>' +
+                     (income ? '' : _paybackButton((p.back || []).length)) +
+                     _paidBackHtml([], p.back, symbol) + '</li>';
           }).join("") + '</ul>'
         : '<div class="bucket-prompt-picker">' +
             '<input type="text" class="bucket-prompt-category-input" placeholder="Type to search..."' +
@@ -2413,27 +2451,15 @@ function _bankItemHtml(item, symbol) {
           '</div>';
     // A bill someone pays part of back (payback.py): what is expected back
     // for this charge, which the person can change before confirming.
-    var back = (!parts.length && item.paybacks && item.paybacks.length)
-        ? '<div class="bucket-prompt-paybacks">' +
-            '<span class="bucket-prompt-paybacks-label">Paid back</span>' +
-            item.paybacks.map(function (p) {
-                return '<label class="bucket-prompt-payback">' +
-                         '<span class="bucket-prompt-payback-name">' + _bucketEscape(p.name) + '</span>' +
-                         '<span class="bucket-prompt-payback-field">' + symbol +
-                           '<input type="number" class="bucket-prompt-payback-amount" min="0" step="0.01"' +
-                               ' inputmode="decimal" data-category-id="' + _bucketEscape(p.category_id) + '"' +
-                               ' value="' + Number(p.amount || 0).toFixed(2) + '"' +
-                               ' aria-label="' + _bucketEscape(p.name) + ' pays back"></span>' +
-                       '</label>';
-            }).join("") +
-          '</div>'
-        : '';
+    var planned = item.paybacks || [], own = item.back || [];
+    var back = parts.length ? '' : _paidBackHtml(planned, own, symbol);
     return "" +
       '<div class="bucket-prompt-item bucket-prompt-bank ' + tone + '" data-bank="1"' +
           ' data-entry-id="' + _bucketEscape(item.entry_id) + '"' +
           ' data-table="' + _bucketEscape(item.table) + '"' +
           ' data-entry-type="' + _bucketEscape(item.entry_type) + '"' +
-          ' data-transaction-id="' + _bucketEscape(item.transaction_id) + '">' +
+          ' data-transaction-id="' + _bucketEscape(item.transaction_id) + '"' +
+          ' data-payback-entry="' + _bucketEscape(item.entry_id) + '">' +
         '<div class="bucket-prompt-head">' +
           '<span class="bucket-prompt-cat">' + title + '</span>' +
           '<span class="bucket-prompt-amount">' + symbol + Number(item.amount).toFixed(2) + '</span>' +
@@ -2444,8 +2470,8 @@ function _bankItemHtml(item, symbol) {
         '<div class="bucket-prompt-actions bucket-prompt-choose">' +
           choose +
           '<input type="hidden" class="bucket-prompt-category-id" value="' + _bucketEscape(guessId) + '">' +
-          '<button type="button" class="bucket-prompt-btn" data-action="split">' +
-              (parts.length ? 'Change split' : 'Split') + '</button>' +
+          _bankIconButton("split", "fa-scissors", parts.length ? "Change the split" : "Split this charge", parts.length) +
+          (income || parts.length ? '' : _paybackButton(planned.length + own.length)) +
           '<button type="button" class="bucket-prompt-btn bucket-prompt-yes" data-action="categorise">Confirm</button>' +
         '</div>' +
       '</div>';
@@ -3393,10 +3419,11 @@ function _splitEditorRound(item, symbol, state) {
     });
 }
 
-/* The split button on the daily view: on every entry the bank brought in,
-   where a move button would be if the day were the person's. The page calls
-   decorate() after each drawing; which entries those are is asked once and
-   again after a split. */
+/* The split button on the daily view, and on a charge the one for who pays it
+   back (paybacks.charge): on every entry the bank brought in, where a move
+   button would be if the day were the person's. The page calls decorate()
+   after each drawing; which entries those are is asked once and again after
+   a split or a change to what comes back. */
 window.bankSplitRows = (function () {
     var map = null, asking = null;
     var kinds = [["income-cell-input", "income"], ["expense-cell-input", "expense"], ["ca-cell-input", "c_expense"]];
@@ -3429,7 +3456,23 @@ window.bankSplitRows = (function () {
                     ev.stopPropagation();
                     showSplitEditor(hit.transaction_id, window.bankSplitRows.symbol);
                 });
-                row.insertBefore(btn, row.firstChild);
+                var box = document.createElement("span");
+                box.className = "dashboard-d-bank-btns";
+                box.appendChild(btn);
+                if (kind[1] !== "income") {
+                    var back = document.createElement("button");
+                    back.type = "button";
+                    back.className = "dashboard-d-split-btn" + (hit.back ? " dashboard-d-split-on" : "");
+                    back.title = hit.back ? "Somebody pays part of this back" : "Set who pays part of this back";
+                    back.setAttribute("aria-label", back.title);
+                    back.innerHTML = '<i class="fa-solid fa-people-arrows"></i>';
+                    back.addEventListener("click", function (ev) {
+                        ev.stopPropagation();
+                        paybacks.charge(kind[1], input.getAttribute("data-entry-id"), window.bankSplitRows.symbol);
+                    });
+                    box.appendChild(back);
+                }
+                row.insertBefore(box, row.firstChild);
             });
         });
     }
@@ -3846,6 +3889,25 @@ function showBucketPrompt(opts) {
                                 if (!bodyEl.querySelector(".bucket-prompt-item")) {
                                     bodyEl.__bucketClose(true);
                                 }
+                            });
+                            return;
+                        }
+
+                        if (action === "payback") {
+                            // The charge, or one part of a split one.
+                            _bankDropdownHide();
+                            var holder = btn.closest("[data-payback-entry]");
+                            var sym = _bankRowInfo(row).symbol;
+                            paybacks.charge(row.getAttribute("data-entry-type"),
+                                            holder.getAttribute("data-payback-entry"), sym).then(function (lines) {
+                                if (!lines) { return; }
+                                var was = holder.querySelector(":scope > .bucket-prompt-paybacks");
+                                if (was) { was.remove(); }
+                                var now = _paidBackHtml([], lines, sym);
+                                var before = holder.querySelector(":scope > .bucket-prompt-actions");
+                                if (before) { before.insertAdjacentHTML("beforebegin", now); }
+                                else { holder.insertAdjacentHTML("beforeend", now); }
+                                btn.outerHTML = _paybackButton(lines.length);
                             });
                             return;
                         }

@@ -64,6 +64,7 @@ MIGRATIONS = [
     'add_loaf_balance_check.sql',
     'add_split_parts.sql',
     'add_paybacks.sql',
+    'add_payback_entry.sql',
 ]
 
 # install/sql/ holds only what a fresh install applies. The rollback scripts and

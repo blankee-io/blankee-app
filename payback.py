@@ -1,5 +1,5 @@
 """
-A bill paid back in part by someone else (1.76.0).
+A bill, or one charge, paid back in part by someone else (1.76.0, 1.77.0).
 
 A recurring expense can name payers: an income category the money comes back
 into, and how much of each occurrence comes back - a share (50%) or a fixed
@@ -28,6 +28,13 @@ spent in pieces - until confirmation says otherwise. Changing the plan redoes
 the forecasts from today (sync_plan, called by generate_expense_entries);
 removing a payer removes its forecasts from today on, and what is owed for an
 earlier charge stays owed.
+
+One charge can be paid back too, plan or no plan: $190.92 of groceries, $75 of
+it from Natalie on Friday. Its forecast names the charge instead of a plan
+(payback_entry, 'expense:<id>'), sits on the day it was promised for, and is
+otherwise the same kind of thing in every way above. What a plan expects back
+for a bill's charge is shown and changed in the same place, and once changed
+there belongs to that charge (set_charge).
 """
 import json
 from datetime import date, timedelta
@@ -43,6 +50,8 @@ TABLE = 'income_entries'
 PLAN_TABLE = 'recurring_expense'
 MAX_PAYERS = 5
 KINDS = ('percent', 'fixed')
+# What can be paid back, and the table each kind of charge is in.
+CHARGES = {'expense': 'expense_entries', 'c_expense': 'c_expense_entries'}
 
 
 # ------------------------------------------------------------------ helpers
@@ -86,7 +95,7 @@ def period_of(entry: Dict[str, Any]) -> Optional[str]:
 
 
 def is_payback(entry: Optional[Dict[str, Any]]) -> bool:
-    return bool(entry) and _int(entry.get('payback_of')) not in (None, 0)
+    return bool(entry) and bool(entry.get('payback_entry') or _int(entry.get('payback_of')))
 
 
 def _is_open(entry: Dict[str, Any]) -> bool:
@@ -309,6 +318,9 @@ def sync_plan(user_id: int, recurring_id, since=None) -> int:
     stale = [e.get('id') for e in incomes
              if _int(e.get('payback_of')) == rid and _is_open(e) and (period_of(e) or '') >= start]
     plan_payers = payers(user_id, rid)
+    # Paid ahead of the bill: that half has come, and is not expected again.
+    come = {(int(e['category_id']), period_of(e)) for e in incomes
+            if _int(e.get('payback_of')) == rid and not _is_open(e)}
     made = []
     if plan_payers:
         names = _income_names(user_id)
@@ -322,7 +334,7 @@ def sync_plan(user_id: int, recurring_id, since=None) -> int:
             planned = _money(b.get('original_amount') if b.get('original_amount') is not None else b.get('amount'))
             for p in plan_payers:
                 amount = share(p, planned)
-                if amount > 0:
+                if amount > 0 and (p['category_id'], period) not in come:
                     made.append(_forecast(rid, p['category_id'], _iso(b.get('date')), amount, period))
     try:
         _drop(user_id, stale)
@@ -370,25 +382,26 @@ def follow_charge(user_id: int, bill: Dict[str, Any], amount) -> None:
     A bill's charge came in: each share follows what it really cost. A fixed
     amount stays as it was; an allowance is spent in pieces, so its share of
     the plan stands until confirmation says otherwise.
+
+    Only what is still expected is changed. Every open forecast of a plan has
+    its halves from the day the payer was named, so one that is not there has
+    come already or was dismissed. On BA-01 a half sent two days before the
+    camp charged was expected all over again, because it was made anew here
+    (2026-12-12).
     """
     try:
         rid, plan, plan_payers = _bill_plan(user_id, bill)
         if not plan_payers or not int(plan.get('wage_bill') or 0):
             return
         period = period_of(bill)
-        when = _iso(bill.get('date')) or period
         pairs = _pairs(user_id, rid, period)
         for p in plan_payers:
             if p['kind'] != 'percent':
                 continue
             want = share(p, amount)
             have = pairs.get(p['category_id'])
-            if have is not None:
-                if _money(have.get('amount')) != want:
-                    _set_amount(user_id, have, want)
-            elif want > 0:
-                from redis_crud import add_entry
-                add_entry(TABLE, _forecast(rid, p['category_id'], when, want, period), user_id)
+            if have is not None and _money(have.get('amount')) != want:
+                _set_amount(user_id, have, want)
         log_info(logger, TAG, f'user {user_id}: plan {rid} {period} charged {amount}; shares follow')
     except Exception as e:
         log_exception(logger, TAG, f'user {user_id}: following the charge for {bill.get("id")} failed: {e}')
@@ -403,10 +416,17 @@ def reset_occurrence(user_id: int, bill: Dict[str, Any]) -> None:
         period = period_of(bill)
         planned = _money(bill.get('original_amount') if bill.get('original_amount') is not None else plan.get('amount'))
         pairs = _pairs(user_id, rid, period)
+        come = {int(e['category_id']) for e in _entries(user_id, TABLE) or []
+                if _int(e.get('payback_of')) == rid and not _is_open(e) and period_of(e) == period}
         for p in plan_payers:
-            have = pairs.get(p['category_id'])
-            if have is not None and _money(have.get('amount')) != share(p, planned):
-                _set_amount(user_id, have, share(p, planned))
+            have, amount = pairs.get(p['category_id']), share(p, planned)
+            if have is not None:
+                if _money(have.get('amount')) != amount:
+                    _set_amount(user_id, have, amount)
+            elif amount > 0 and p['category_id'] not in come and int(plan.get('wage_bill') or 0):
+                from redis_crud import add_entry
+                add_entry(TABLE, _forecast(rid, p['category_id'], max(_iso(bill.get('date')) or period, _today(user_id).isoformat()),
+                                           amount, period), user_id)
     except Exception as e:
         log_exception(logger, TAG, f'user {user_id}: resetting paybacks for {bill.get("id")} failed: {e}')
 
@@ -425,7 +445,8 @@ def drop_occurrence(user_id: int, bill: Dict[str, Any]) -> None:
 def for_bill(user_id: int, bill: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     What is expected back for the occurrence a charge paid, for the
-    confirmation: one line per payer, with what is forecast now.
+    confirmation: one line per payer whose money has not come, with what is
+    forecast now.
     """
     if not bill:
         return []
@@ -438,8 +459,10 @@ def for_bill(user_id: int, bill: Optional[Dict[str, Any]]) -> List[Dict[str, Any
     out = []
     for p in plan_payers:
         have = pairs.get(p['category_id'])
+        if have is None:
+            continue
         out.append({'category_id': p['category_id'], 'name': names.get(p['category_id'], ''),
-                    'amount': _money(have.get('amount')) if have else 0.0,
+                    'amount': _money(have.get('amount')), 'date': _iso(have.get('date')),
                     'kind': p['kind'], 'value': p['value'],
                     'recurring_id': rid, 'period': period})
     return out
@@ -475,16 +498,228 @@ def set_amounts(user_id: int, bill: Dict[str, Any], amounts: Dict[Any, Any]) -> 
     _bump(user_id)
 
 
+# ---------------------------------------------------------------- one charge
+
+def charge_key(entry_type: str, entry_id) -> str:
+    return f'{entry_type}:{_int(entry_id)}'
+
+
+def _charge(user_id: int, entry_type: str, entry_id):
+    """The entry of a charge that has happened, or None."""
+    table, eid = CHARGES.get(entry_type), _int(entry_id)
+    if table is None or eid is None:
+        return None
+    entry = next((e for e in _entries(user_id, table) or [] if _int(e.get('id')) == eid), None)
+    return entry if entry is not None and not _is_open(entry) else None
+
+
+def _settled_bill(user_id: int, entry_type: str, entry_id) -> Optional[Dict[str, Any]]:
+    """
+    The bill's forecast a charge paid, when its plan is one people pay back.
+    Not an allowance: that share is for the whole period, not for one of the
+    charges in it.
+    """
+    if entry_type != 'expense':
+        return None
+    from bank_redis import get_linked_transactions
+    import bank_split
+    for row in get_linked_transactions(user_id) or []:
+        if str(row.get('imported_entry_type') or '') != entry_type:
+            continue
+        parts = bank_split.parts_of(row) or [{'entry_id': row.get('imported_to_entry_id'),
+                                              'depleted_bucket': row.get('depleted_bucket')}]
+        part = next((p for p in parts if _int(p.get('entry_id')) == _int(entry_id)), None)
+        if part is None:
+            continue
+        snap = bank_split._json(part.get('depleted_bucket'))
+        if not isinstance(snap, dict):
+            return None
+        rid, plan, plan_payers = _bill_plan(user_id, snap)
+        return snap if plan_payers and int(plan.get('wage_bill') or 0) else None
+    return None
+
+
+def _coming_back(user_id: int, entry_type: str, entry_id, plan: bool = True) -> List[Dict[str, Any]]:
+    """Every entry of money back for one charge, expected or come; plan=False
+    leaves out what its plan expects."""
+    key = charge_key(entry_type, entry_id)
+    bill = _settled_bill(user_id, entry_type, entry_id) if plan else None
+    rid, period = (_int(bill.get('recurring_id')), period_of(bill)) if bill else (None, None)
+    return [e for e in _entries(user_id, TABLE) or []
+            if e.get('payback_entry') == key
+            or (rid is not None and _int(e.get('payback_of')) == rid and period_of(e) == period)]
+
+
+def lines_for(user_id: int, entry_type: str, entry_id, plan: bool = True) -> List[Dict[str, Any]]:
+    """One line per payer of a charge, as the pages show them."""
+    if entry_type not in CHARGES:
+        return []
+    names = _income_names(user_id)
+    out = [{'category_id': int(e['category_id']), 'name': names.get(int(e['category_id']), ''),
+            'amount': _money(e.get('amount')), 'date': _iso(e.get('date')), 'received': not _is_open(e)}
+           for e in _coming_back(user_id, entry_type, entry_id, plan)]
+    return sorted(out, key=lambda x: (not x['received'], x['date'] or '', x['name']))
+
+
+def charge(user_id: int, entry_type: str, entry_id):
+    """Everything the "Paid back" dialog needs for one charge: (ok, message, item)."""
+    entry = _charge(user_id, entry_type, entry_id)
+    if entry is None:
+        return False, 'That entry is no longer there.', None
+    return True, '', {'entry_type': entry_type, 'entry_id': _int(entry_id),
+                      'name': _charge_names(user_id, entry_type).get(_int(entry.get('category_id')), ''),
+                      'amount': _money(entry.get('amount')), 'date': _iso(entry.get('date')),
+                      'today': _today(user_id).isoformat(),
+                      'lines': lines_for(user_id, entry_type, entry_id)}
+
+
+def set_charge(user_id: int, entry_type: str, entry_id, raw):
+    """
+    Who pays one charge back, how much and when: raw is the whole list,
+    [{category_id, kind, value, date}], so a payer left out is expected no
+    longer. Money that has come is not touched. Returns (ok, message, the day
+    the totals have to be worked out from, or None when nothing changed).
+    """
+    entry = _charge(user_id, entry_type, entry_id)
+    if entry is None:
+        return False, 'That entry is no longer there.', None
+    if raw not in (None, '', []) and not isinstance(raw, list):
+        return False, 'The payers could not be read.', None
+    wanted, error = clean(user_id, raw)
+    if error:
+        return False, error, None
+    total, today = _money(entry.get('amount')), _today(user_id).isoformat()
+    existing = _coming_back(user_id, entry_type, entry_id)
+    names = _income_names(user_id)
+    have: Dict[int, Dict[str, Any]] = {}
+    extra = []
+    for e in existing:
+        if not _is_open(e):
+            continue
+        if int(e['category_id']) in have:
+            extra.append(e)
+        else:
+            have[int(e['category_id'])] = e
+
+    lines = []
+    for p, sent in zip(wanted, raw or []):
+        when = _d(sent.get('date'))
+        mine = have.get(p['category_id'])
+        if when is None:
+            return False, f"Pick the day {names[p['category_id']]} pays it back.", None
+        when = when.isoformat()
+        if when < today and not (mine and _iso(mine.get('date')) == when):
+            return False, f"Pick today or a later day for {names[p['category_id']]}.", None
+        amount = share(p, total)
+        if amount <= 0:
+            return False, f"Enter how much comes back into {names[p['category_id']]}.", None
+        lines.append((p['category_id'], amount, when))
+    come = sum(_money(e.get('amount')) for e in existing if not _is_open(e))
+    if round(sum(a for _, a, _ in lines) + come, 2) > total + 0.005:
+        return False, 'That is more than the charge itself.', None
+
+    from redis_crud import add_entry, update_entry
+    key = charge_key(entry_type, entry_id)
+    touched = []
+    keep = {cid for cid, _, _ in lines}
+    gone = extra + [e for cid, e in have.items() if cid not in keep]
+    if gone:
+        _drop(user_id, [e.get('id') for e in gone])
+        touched += [_iso(e.get('date')) for e in gone]
+    for cid, amount, when in lines:
+        mine = have.get(cid)
+        if mine is not None and _money(mine.get('amount')) == amount and _iso(mine.get('date')) == when:
+            continue
+        fields = {'date': when, 'original_date': None, 'amount': amount, 'original_amount': amount,
+                  'payback_of': None, 'payback_entry': key}
+        if mine is not None:
+            # A plan's half changed here is this charge's from now on, so
+            # saving the plan again does not put its own figure back.
+            if not update_entry(TABLE, mine['id'], fields, user_id):
+                return False, 'That could not be saved.', None
+            touched += [_iso(mine.get('date')), when]
+        else:
+            if not add_entry(TABLE, dict(_forecast(None, cid, when, amount), **fields), user_id):
+                return False, 'That could not be saved.', None
+            touched.append(when)
+    since = min([d for d in touched if d], default=None)
+    log_info(logger, TAG, f'user {user_id}: {key} has {len(lines)} payer(s), {len(gone)} removed')
+    return True, 'Saved.', since
+
+
+def move_charge(user_id: int, entry_type: str, old_ids, new_id) -> None:
+    """
+    A charge split again: what was to come back for a part that is gone comes
+    back for the one that is left, into the same line when there is one.
+    """
+    keys = {charge_key(entry_type, i) for i in old_ids}
+    new = charge_key(entry_type, new_id)
+    if entry_type not in CHARGES or not keys:
+        return
+    from redis_crud import update_entry
+    rows = [e for e in _entries(user_id, TABLE) or [] if e.get('payback_entry') in keys]
+    for e in rows:
+        there = next((x for x in _entries(user_id, TABLE) or []
+                      if x.get('payback_entry') == new and _is_open(x) and _is_open(e)
+                      and x.get('category_id') == e.get('category_id')), None)
+        if there is None:
+            update_entry(TABLE, e['id'], {'payback_entry': new}, user_id)
+        else:
+            _set_amount(user_id, there, _money(_money(there.get('amount')) + _money(e.get('amount'))))
+            _drop(user_id, [e.get('id')])
+
+
+def marked(user_id: int, rows) -> set:
+    """Which of the bank's entries someone pays back, as charge keys - for the
+    daily view's button. rows: the linked transactions."""
+    import bank_split
+    incomes = [e for e in _entries(user_id, TABLE) or [] if is_payback(e)]
+    out = {e['payback_entry'] for e in incomes if e.get('payback_entry')}
+    halves = {(_int(e.get('payback_of')), period_of(e)) for e in incomes if _int(e.get('payback_of'))}
+    if not halves:
+        return out
+    bills = {_int(p.get('id')) for p in _plans(user_id) if int(p.get('wage_bill') or 0)}
+    for r in rows or []:
+        if str(r.get('imported_entry_type') or '') != 'expense':
+            continue
+        for p in bank_split.parts_of(r) or [{'entry_id': r.get('imported_to_entry_id'),
+                                             'depleted_bucket': r.get('depleted_bucket')}]:
+            snap = bank_split._json(p.get('depleted_bucket'))
+            if isinstance(snap, dict) and _int(snap.get('recurring_id')) in bills \
+                    and (_int(snap.get('recurring_id')), period_of(snap)) in halves:
+                out.add(charge_key('expense', p.get('entry_id')))
+    return out
+
+
 # ------------------------------------------------------- for other screens
 
-def labels(user_id: int) -> Dict[int, str]:
-    """{plan id: the name of what it pays for}, for "back from Pet Camp"."""
+def _charge_names(user_id: int, entry_type: str) -> Dict[int, str]:
+    if entry_type == 'expense':
+        return _expense_names(user_id)
+    import redis_manager
+    return {int(c['id']): c.get('name') or '' for c in redis_manager.get_table_cache('c_expense_categories', user_id) or []
+            if c.get('id') is not None}
+
+
+def labels(user_id: int) -> Dict[Any, str]:
+    """
+    {plan id or charge key: the name of what it pays for}, for "back from Pet
+    Camp". A charge goes by the category it is filed under now.
+    """
     names = _expense_names(user_id)
     out = {}
     for p in _plans(user_id):
         rid, cid = _int(p.get('id')), _int(p.get('category_id'))
         if rid is not None:
             out[rid] = names.get(cid) or p.get('category_name') or ''
+    keys = {e['payback_entry'] for e in _entries(user_id, TABLE) or [] if e.get('payback_entry')}
+    for kind, table in CHARGES.items():
+        ids = {_int(k.split(':', 1)[1]) for k in keys if k.startswith(kind + ':')}
+        if ids:
+            cats = _charge_names(user_id, kind)
+            for e in _entries(user_id, table) or []:
+                if _int(e.get('id')) in ids:
+                    out[charge_key(kind, e['id'])] = cats.get(_int(e.get('category_id')), '')
     return out
 
 

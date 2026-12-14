@@ -594,9 +594,16 @@ def _split(user_id, transaction_id, lines, rest, remember):
         parts.append(written[cid] if cid in written
                      else _resize(user_id, plan, keep[cid], amount, when, 0, changes, dates))
     kept_ids = {str(p['entry_id']) for p in parts}
-    for p in current:
-        if str(p['entry_id']) not in kept_ids:
-            _drop(user_id, plan, p, when, changes, dates)
+    dropped = [p for p in current if str(p['entry_id']) not in kept_ids]
+    for p in dropped:
+        _drop(user_id, plan, p, when, changes, dates)
+    if dropped:
+        # What someone was paying back for a part that is gone (payback.py).
+        try:
+            import payback
+            payback.move_charge(user_id, plan['entry_type'], [p['entry_id'] for p in dropped], parts[0]['entry_id'])
+        except Exception as e:
+            log_warning(logger, TAG, f'user {user_id}: could not move what comes back: {e}')
 
     bulk_upsert_linked_transactions([dict(_row_fields(user_id, plan, parts),
                                           transaction_id=str(transaction_id))], user_id)
@@ -968,9 +975,12 @@ def apply_on_arrival(user_id: int, row: Dict[str, Any], plan: Dict[str, Any], pr
 def describe(user_id: int, row: Dict[str, Any], table: str) -> List[Dict[str, Any]]:
     """A split row's lines, as the prompt shows them."""
     from bank_import import _category_names
+    import payback
     names = _category_names(user_id, table)
+    kind = str(row.get('imported_entry_type') or '')
     return [{'entry_id': p['entry_id'], 'category_id': p['category_id'],
-             'category_name': names.get(p['category_id'], ''), 'amount': p['amount']}
+             'category_name': names.get(p['category_id'], ''), 'amount': p['amount'],
+             'back': payback.lines_for(user_id, kind, p['entry_id'])}
             for p in (_current(user_id, row, table) or [])]
 
 
@@ -1054,17 +1064,22 @@ def editor(user_id: int, transaction_id: str) -> Tuple[bool, str, Optional[Dict[
 
 def linked_entries(user_id: int) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """
-    {entry_type: {entry_id: {'transaction_id', 'parts'}}} for every entry the
-    bank brought in that can be split - what the daily view puts its button on.
+    {entry_type: {entry_id: {'transaction_id', 'parts', 'back'}}} for every
+    entry the bank brought in that can be split - what the daily view puts its
+    buttons on. back: somebody pays part of it back (payback.py).
     """
+    import payback
     from bank_import import ENTRY_TABLES, PENDING_TABLES, _flag
     from bank_redis import get_linked_transactions
     out: Dict[str, Dict[str, Dict[str, Any]]] = {t: {} for t, table in ENTRY_TABLES.items() if table in PENDING_TABLES}
-    for r in get_linked_transactions(user_id) or []:
+    rows = get_linked_transactions(user_id) or []
+    back = payback.marked(user_id, rows)
+    for r in rows:
         kind = str(r.get('imported_entry_type') or '')
         if kind not in out or _flag(r.get('pending')):
             continue
         ids = entry_ids(r)
         for i in ids:
-            out[kind][str(i)] = {'transaction_id': str(r.get('transaction_id')), 'parts': len(ids)}
+            out[kind][str(i)] = {'transaction_id': str(r.get('transaction_id')), 'parts': len(ids),
+                                 'back': payback.charge_key(kind, i) in back}
     return out

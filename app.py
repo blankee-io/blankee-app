@@ -3645,7 +3645,7 @@ def dashboard_d():
 
 
 def _payback_labels(user_id):
-    """{plan id: what it is for}, so money coming back says "back from Pet Camp"."""
+    """{plan id or charge: what it is for}, so money coming back says "back from Pet Camp"."""
     try:
         import payback
         return {str(k): v for k, v in payback.labels(user_id).items()}
@@ -3674,6 +3674,43 @@ def payback_paid_into():
     import payback
     return jsonify({'status': 'success',
                     'plans': payback.plans_paid_into(current_user.id, request.args.get('category_id'))})
+
+
+@app.route('/api/payback/charge', methods=['GET'])
+@login_required
+def payback_charge():
+    """What the "Paid back" dialog needs for one charge (payback.charge)."""
+    import payback
+    try:
+        ok, message, item = payback.charge(current_user.id, request.args.get('entry_type') or '',
+                                           request.args.get('entry_id'))
+    except Exception as e:
+        log_exception(app.logger, 'PAYBACK', f"user {current_user.id}: {e}")
+        return jsonify({'status': 'error', 'message': _client_error(e)}), 500
+    if not ok:
+        return jsonify({'status': 'error', 'message': message}), 400
+    return jsonify({'status': 'success', 'item': item})
+
+
+@app.route('/payback/charge', methods=['POST'])
+@login_required
+def payback_set_charge():
+    """Who pays one charge back, how much and when (payback.set_charge)."""
+    import bank_import
+    import payback
+    data = request.get_json(silent=True) or {}
+    kind, entry_id = str(data.get('entry_type') or ''), data.get('entry_id')
+    try:
+        ok, message, since = payback.set_charge(current_user.id, kind, entry_id, data.get('lines'))
+        if ok and since:
+            bank_import.recalc(current_user.id, since, cards=False)
+        lines = payback.lines_for(current_user.id, kind, entry_id) if ok else []
+    except Exception as e:
+        log_exception(app.logger, 'PAYBACK', f"user {current_user.id}: {e}")
+        return jsonify({'status': 'error', 'message': _client_error(e)}), 500
+    if not ok:
+        return jsonify({'status': 'error', 'message': message}), 400
+    return jsonify({'status': 'success', 'lines': lines, 'changed': since is not None})
 
 
 @app.route('/dashboard-d/add_entry', methods=['POST'])
@@ -4169,7 +4206,10 @@ def get_dashboard_d_data():
                     # projection dropped the field - so any in-place refresh
                     # silently removed the badge. c_expense_entries below
                     # already carried it, which is why cards looked fine.
-                    'original_date': entry.get('original_date')
+                    'original_date': entry.get('original_date'),
+                    # The same, for "back from Pet Camp" (payback.py).
+                    'payback_of': entry.get('payback_of'),
+                    'payback_entry': entry.get('payback_entry')
                 })
             
             # Enrich expense entries
@@ -4287,6 +4327,7 @@ def get_dashboard_d_data():
                 # Fetch all income entries for the user
                 cursor.execute("""
                     SELECT ie.id, ie.date, ie.amount, ie.processed, ie.is_bucket, ie.original_amount, ie.original_date,
+                           ie.payback_of, ie.payback_entry,
                            ic.id AS category_id, ic.name AS category_name, ic.display_order
                     FROM income_entries ie
                     JOIN income_categories ic ON ie.category_id = ic.id
@@ -4334,7 +4375,8 @@ def get_dashboard_d_data():
         "savings_entries": savings_entries,
         "income_entries": income_entries,
         "expense_entries": expense_entries,
-        "c_expense_entries": c_expense_entries
+        "c_expense_entries": c_expense_entries,
+        "payback_labels": _payback_labels(user_id)
     })
 
 ############################################################################################
@@ -5259,7 +5301,7 @@ def _update_entry_in_redis(table_name, user_id, category_id, entry_date, amount,
                 if (int(entry.get('category_id', 0)) == int(category_id) and 
                     entry.get('date') == entry_date_str and
                     bool(entry.get('is_bucket', 0)) == bool(is_bucket) and
-                    not entry.get('payback_of')):
+                    not entry.get('payback_of') and not entry.get('payback_entry')):
                     # Update existing entry
                     entry['amount'] = float(amount)
                     if processed is not None:
@@ -5521,7 +5563,7 @@ def _delete_entry_in_redis(table_name, user_id, category_id, start_date, end_dat
                 # Money coming back for a shared bill (payback.py) is that
                 # plan's, not this category's, and is left alone.
                 should_delete = (entry_cat == int(category_id) and start_date_str <= entry_date <= end_date_str
-                                 and not entry.get('payback_of'))
+                                 and not entry.get('payback_of') and not entry.get('payback_entry'))
             
             if should_delete:
                 # This entry is being deleted

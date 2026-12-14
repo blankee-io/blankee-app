@@ -8,6 +8,34 @@ major for anything that breaks an existing installation's data or configuration.
 Headings are `## <version> — <YYYY-MM-DD>`. Nothing in the application parses
 this file; the admin console links to it, it does not read it.
 
+## 1.77.0 — 2026-12-13
+
+### Added
+
+- **Paid back, for one charge.** Any charge the bank brought in, from checking
+  or a card, can have somebody paying part of it back without a recurring
+  plan: who, how much (an amount or a share) and the day it is due. A button
+  beside the scissors on the daily view opens it, confirmed or not, and so
+  does one in "Did these come through?", on each part of a split charge too.
+  The charge keeps its cost; what is due is forecast as income on its day and
+  waits like a bill. A plan's half is shown and changed in the same place.
+
+### Changed
+
+- In "Did these come through?" the Split button is a pair of scissors.
+- Money coming in settles a payback only when it is close to it - within a
+  quarter of it, or $5. A small payment used to settle a large one whenever
+  nothing else was expected.
+
+### Fixed
+
+- A share paid before its bill was charged was expected a second time once
+  the bill came in.
+- Confirming money received into another category lost the forecast it had
+  been taken for, until the next time the data was loaded.
+- "back from" a bill, and its lock, went from the daily view when the page
+  redrew itself after a change.
+
 ## 1.76.2 — 2026-12-09
 
 ### Fixed

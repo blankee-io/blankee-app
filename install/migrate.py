@@ -71,6 +71,7 @@ EXPECTED_COLUMNS = (
     ('category_memory', 'split_lines'),
     ('recurring_expense', 'paybacks'),
     ('income_entries', 'payback_of'),
+    ('income_entries', 'payback_entry'),
     ('bank_pulls', 'pull_date'),
     ('users', 'member_since'),
     ('users', 'setup_step'),

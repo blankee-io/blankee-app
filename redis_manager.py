@@ -1667,7 +1667,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             'pending': int(row.get('pending', 0)),
                             'auto_confirmed': int(row.get('auto_confirmed', 0)),
                             'is_auto_adjustment': int(row.get('is_auto_adjustment', 0)),
-                            'payback_of': _int_or_none(row.get('payback_of'))
+                            'payback_of': _int_or_none(row.get('payback_of')),
+                            'payback_entry': row.get('payback_entry') or None
                         })
                         continue
                     
@@ -1684,7 +1685,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         int(row.get('pending', 0)),
                         int(row.get('auto_confirmed', 0)),
                         int(row.get('is_auto_adjustment', 0)),
-                        _int_or_none(row.get('payback_of'))
+                        _int_or_none(row.get('payback_of')),
+                        row.get('payback_entry') or None
                     ))
                 
                 if skipped_count > 0:
@@ -1701,8 +1703,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                     
                     for entry in temp_id_entries:
                         cursor.execute("""
-                            INSERT INTO income_entries (category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            INSERT INTO income_entries (category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of, payback_entry)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """, (
                             entry['category_id'],
                             entry['date'],
@@ -1715,7 +1717,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             entry['pending'],
                             entry['auto_confirmed'],
                             entry['is_auto_adjustment'],
-                            entry['payback_of']
+                            entry['payback_of'],
+                            entry['payback_entry']
                         ))
                         new_id = cursor.lastrowid
                         if entry['temp_id'] is None:
@@ -1748,8 +1751,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                         log_info(logger, 'FLUSH_DEBUG', f"income_entries row {i}: id={data[0]}, category={data[1]}, date={data[2]}, amount={data[3]}, recurring_id={data[4]} (type: {type(data[4])}), is_bucket={data[5]}, original_amount={data[6]}, processed={data[7]}, pending={data[8]}, auto_confirmed={data[9]}, is_auto_adjustment={data[10]}")
                     
                     cursor.executemany("""
-                        INSERT INTO income_entries (id, category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        INSERT INTO income_entries (id, category_id, date, amount, recurring_id, is_bucket, original_amount, original_date, processed, pending, auto_confirmed, is_auto_adjustment, payback_of, payback_entry)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         ON DUPLICATE KEY UPDATE
                             date = VALUES(date),
                             category_id = VALUES(category_id),
@@ -1762,7 +1765,8 @@ def _flush_table_unlocked(table: str, user_id: int):
                             pending = VALUES(pending),
                             auto_confirmed = VALUES(auto_confirmed),
                             is_auto_adjustment = VALUES(is_auto_adjustment),
-                            payback_of = VALUES(payback_of)
+                            payback_of = VALUES(payback_of),
+                            payback_entry = VALUES(payback_entry)
                     """, batch_data)
                 
                 # Update Redis with real IDs if we inserted temp entries

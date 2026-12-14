@@ -705,7 +705,8 @@ def resolve(user_id, table, entry_id, action, amount=None, defer_to=None):
     # Money coming back for a shared bill (payback.py) keeps no record: the
     # records are the category's own periods, and one on the same day is not
     # this forecast's to settle or clear.
-    apply_record = (lambda *a, **k: None) if target.get('payback_of') else _apply_to_record
+    import payback
+    apply_record = (lambda *a, **k: None) if payback.is_payback(target) else _apply_to_record
 
     # Which PERIOD this bucket belongs to, which is not where it currently
     # sits. Deferring moves the entry - that is what "ask me tomorrow" does -
