@@ -182,6 +182,8 @@ def _near_bills(user_id: int, table: str, when: str) -> Dict[int, Dict[str, Any]
     for e in _entries(table, user_id):
         if _flag(e.get('is_bucket')) != 1 or e.get('category_id') is None:
             continue
+        if e.get('payback_of') or e.get('payback_entry'):
+            continue    # money back for something else, told by its amount (payback.py)
         try:
             if float(e.get('amount') or 0) <= 0:
                 continue
@@ -361,6 +363,16 @@ def _write_part(user_id: int, plan: Dict[str, Any], when: str, category_id: int,
         changes.append(_change(table, entry))
         return {'entry_id': record['id'], 'category_id': category_id, 'amount': amount, 'depleted_bucket': None}
 
+    if table == 'income_entries':
+        import payback
+        pays = payback.settles(user_id, category_id, amount, when)
+        if len(pays) == 1:
+            made, done = file_together(user_id, plan, category_id, when, amount, pays, pending)
+            if made:
+                taken.add(str(made[0]['entry_id']))
+                changes.extend(done)
+                dates[category_id].add(_iso(pays[0].get('date')))
+                return made[0]
     bill = _is_bill(table, category_id, user_id)
     forecast = _near_bills(user_id, table, when).get(category_id) if bill else None
     data = {'category_id': category_id, 'date': when,
@@ -387,6 +399,61 @@ def _write_part(user_id: int, plan: Dict[str, Any], when: str, category_id: int,
         dates[category_id].add(_iso(snapshot.get('date')))
     changes.append(_change(table, dict(data, id=eid), added=True))
     return {'entry_id': eid, 'category_id': category_id, 'amount': amount, 'depleted_bucket': snapshot}
+
+
+def file_together(user_id: int, plan: Dict[str, Any], category_id: int, when: str, amount: float,
+                  forecasts: List[Dict[str, Any]], pending: int,
+                  entry_id: Any = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    One payment that is several things in one category: the month's money and
+    what is coming back for a charge (payback.settles). An entry for each, so
+    each is settled, dated and labelled as itself; a transfer fee is shared
+    between them by size. entry_id: the payment's entry when there is one
+    already, which becomes the first. Returns (parts, changes for the page).
+    """
+    import payback
+    from bank_import import _owed_period, _snapshot
+    from redis_crud import add_entry
+    table = plan['table']
+    forecasts = sorted(forecasts, key=payback.is_payback)    # the category's own first
+    planned = [round(float(f.get('amount') or 0), 2) for f in forecasts]
+    shares = [round(amount * p / sum(planned), 2) for p in planned]
+    most = planned.index(max(planned))
+    shares[most] = round(shares[most] + amount - sum(shares), 2)
+    parts: List[Dict[str, Any]] = []
+    changes: List[Dict[str, Any]] = []
+    for i, (f, share) in enumerate(zip(forecasts, shares)):
+        snap, back = _snapshot(table, f), payback.is_payback(f)
+        data = {'category_id': int(category_id), 'date': when, 'original_date': _owed_period(user_id, table, f, when),
+                'amount': share, 'recurring_id': None, 'is_bucket': 0, 'original_amount': None, 'processed': 1,
+                'auto_confirmed': 0, 'is_auto_adjustment': 0, 'pending': pending,
+                'payback_of': f.get('payback_of') if back else None,
+                'payback_entry': f.get('payback_entry') if back else None}
+        if i == 0 and entry_id is not None:
+            eid, fresh = (entry_id if _patch(user_id, table, entry_id, **data) is not None else None), False
+        else:
+            eid, fresh = add_entry(table, data, user_id), True
+        if not eid:
+            if not parts:
+                return [], []
+            # What could not be written of its own stays in the first, and
+            # what it would have settled stays expected.
+            first = parts[0]
+            first['amount'] = round(first['amount'] + sum(shares[i:]), 2)
+            _patch(user_id, table, first['entry_id'], amount=first['amount'])
+            changes[0]['amount'] = first['amount']
+            log_warning(logger, TAG, f'user {user_id}: a payment for {len(forecasts)} things filed as {len(parts)}')
+            break
+        if back:
+            payback._drop(user_id, [f.get('id')])
+        elif _is_bill(table, int(category_id), user_id):
+            _settle_bill(user_id, table, f)
+        else:
+            snap = _draw_allowance(user_id, table, int(category_id), when, share)
+        changes.append(_change(table, dict(data, id=eid), added=fresh))
+        parts.append({'entry_id': eid, 'category_id': int(category_id), 'amount': share, 'depleted_bucket': snap})
+    changes += [_gone(table, f.get('id'), category_id) for f in forecasts[:len(parts)]]
+    return parts, changes
 
 
 def _resize(user_id: int, plan: Dict[str, Any], part: Dict[str, Any], amount: float, when: str, pending: int,
@@ -572,8 +639,12 @@ def _split(user_id, transaction_id, lines, rest, remember):
     dates: Dict[int, set] = {}
     taken = _taken(user_id)
     keep: Dict[int, Dict[str, Any]] = {}
+    # A payment filed as several things of one category (file_together) is put
+    # back whole: none of its parts is what the one line now says.
+    whole = [p['category_id'] for p in current]
     for p in current:
-        keep.setdefault(p['category_id'], p)
+        if whole.count(p['category_id']) == 1:
+            keep[p['category_id']] = p
 
     # New parts first. If one cannot be written, those that were go again and
     # the row is as it was found.
@@ -978,8 +1049,14 @@ def describe(user_id: int, row: Dict[str, Any], table: str) -> List[Dict[str, An
     import payback
     names = _category_names(user_id, table)
     kind = str(row.get('imported_entry_type') or '')
+    called = payback.labels(user_id)
+    by_id = {str(e.get('id')): e for e in _entries(table, user_id)} if table == 'income_entries' else {}
+
+    def for_what(entry_id):
+        e = by_id.get(str(entry_id)) or {}
+        return called.get(e.get('payback_entry') or e.get('payback_of')) or ''
     return [{'entry_id': p['entry_id'], 'category_id': p['category_id'],
-             'category_name': names.get(p['category_id'], ''), 'amount': p['amount'],
+             'category_name': names.get(p['category_id'], ''), 'amount': p['amount'], 'for': for_what(p['entry_id']),
              'back': payback.lines_for(user_id, kind, p['entry_id'])}
             for p in (_current(user_id, row, table) or [])]
 
@@ -1008,7 +1085,15 @@ def editor(user_id: int, transaction_id: str) -> Tuple[bool, str, Optional[Dict[
         if not offered or not offered['lines']:
             offered = from_amounts(user_id, row, plan, consumed)
     if is_split:
-        lines = [{'category_id': p['category_id'], 'amount': p['amount']} for p in current]
+        lines = []
+        for p in current:    # one line a category; several things of one are one line
+            mine = next((x for x in lines if x['category_id'] == p['category_id']), None)
+            if mine:
+                mine['amount'] = round(mine['amount'] + p['amount'], 2)
+            else:
+                lines.append({'category_id': p['category_id'], 'amount': p['amount']})
+        if len(lines) < 2:
+            lines.append({'category_id': None, 'amount': None})
         rest = None
         if saved:
             from bank_import import _canonical

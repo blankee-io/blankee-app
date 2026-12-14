@@ -486,6 +486,14 @@ def find_next_bucket_for_category(table, category_id, user_id, wage_bill=None, a
             upcoming = [p for p in candidates if p[0] > today]
             chosen = min(upcoming, key=lambda p: p[0]) if upcoming else None
             which = 'first upcoming (none due yet)'
+            # Income that is weeks early has to look like the thing it is
+            # early for. $30 for a dinner on the 20th is not January's $410,
+            # which it used to settle in full once December's was paid.
+            if chosen is not None and table == 'income_entries' and amount is not None:
+                planned = float(chosen[1].get('amount') or 0)
+                if (chosen[0] - today).days > 15 and abs(planned - float(amount)) > planned * 0.25:
+                    chosen = None
+                    which = 'first upcoming (too early and too different)'
     else:
         # Variable income still owed from an earlier period comes first: a
         # late payment belongs to the period it was owed for. Oldest first.

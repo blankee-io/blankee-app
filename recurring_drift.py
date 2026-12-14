@@ -230,6 +230,8 @@ def _previous(user_id, table, category_id, before, exclude_id):
             continue
         if _flag(e.get('is_bucket')) or _flag(e.get('pending')) or _flag(e.get('is_auto_adjustment')):
             continue
+        if e.get('payback_of') or e.get('payback_entry'):
+            continue    # money back for something else (payback.py)
         on = _as_date(e.get('date'))
         if on is None or on >= before:
             continue
@@ -278,6 +280,12 @@ def _observe(user_id, table, category_id, on, amount, entry_id, transaction_id):
     recurring_table = RECURRING_TABLE.get(table)
     on = _as_date(on)
     if recurring_table is None or on is None or category_id is None:
+        return None
+    # Money back for a shared bill or charge (payback.py) sits in the category
+    # without being an occurrence of it: $75 is not the month's $410 changed.
+    if table == 'income_entries' and entry_id is not None and any(
+            str(e.get('id')) == str(entry_id) and (e.get('payback_of') or e.get('payback_entry'))
+            for e in redis_manager.get_table_cache(table, user_id) or []):
         return None
     link = link_for(user_id, recurring_table, category_id, on)
     # Pay calculated from a job is meant to differ from one check to the next -

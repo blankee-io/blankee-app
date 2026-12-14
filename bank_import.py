@@ -504,7 +504,10 @@ def candidates(user_id: int, table: str, txn_date: str,
         except (TypeError, ValueError):
             original = amount
         out.append({'entry_id': e.get('id'), 'category_id': cid, 'category_name': names.get(cid, ''),
-                    'forecast_amount': amount, 'forecast_date': d, 'gap': gap, 'original_amount': original})
+                    'forecast_amount': amount, 'forecast_date': d, 'gap': gap, 'original_amount': original,
+                    # Money back for something else (payback.py): told by its
+                    # amount alone, never by being the nearest.
+                    'payback': payback.is_payback(e)})
     out.sort(key=lambda c: (c['gap'], c['forecast_date']))
     return out
 
@@ -807,7 +810,7 @@ def guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any], cands: List[D
     def fulfilled(cid: int) -> Optional[Dict[str, Any]]:
         if not settled_in_one.get(cid, 1):
             return None
-        return next((c for c in cands if c['category_id'] == cid), None)
+        return next((c for c in cands if c['category_id'] == cid and not c.get('payback')), None)
 
     if mem is not None:
         cid = resolve_suggestion_for_entry(user_id, entry_type, card, mem)
@@ -822,7 +825,7 @@ def guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any], cands: List[D
 
     cents = _cents(row.get('amount'))
     for c in cands:
-        if _cents(c['forecast_amount']) == cents and settled_in_one.get(c['category_id'], 1):
+        if _cents(c['forecast_amount']) == cents and (c.get('payback') or settled_in_one.get(c['category_id'], 1)):
             return {'category_id': c['category_id'], 'canonical_id': _canonical(user_id, entry_type, c['category_id']),
                     'name': c['category_name'], 'confidence': 'amount', 'forecast': c}
 
@@ -894,6 +897,19 @@ def apply_guess(user_id: int, row: Dict[str, Any], plan: Dict[str, Any],
     }
 
     forecast = g.get('forecast')
+    if entry_type == 'income':
+        # Money back for a shared bill or charge, one or several at once with
+        # the category's own, is told by the amount (payback.settles).
+        pays = payback.settles(user_id, cid, amount, when)
+        if len(pays) > 1:
+            import bank_split
+            parts, _ = bank_split.file_together(user_id, plan, cid, when, amount, pays, 1)
+            if parts:
+                return dict(mark, imported_to_entry_id=int(parts[0]['entry_id']),
+                            depleted_bucket=parts[0]['depleted_bucket'],
+                            split_parts=parts if len(parts) > 1 else None, **suggestion)
+        elif pays:
+            forecast = {'entry_id': pays[0]['id']}
     if forecast and forecast.get('entry_id') is not None:
         # The forecast becomes the record, at the bank's figure and on the
         # bank's day - what the evening prompt's "came through, different
@@ -1307,6 +1323,8 @@ def _choices(user_id: int, table: str, txn_date: str, credit_account_id: Optiona
     """
     nearby: Dict[int, Dict[str, Any]] = {}
     for c in candidates(user_id, table, txn_date, credit_account_id):
+        if c.get('payback'):
+            continue
         nearby.setdefault(c['category_id'], {'amount': c['forecast_amount'], 'date': c['forecast_date'],
                                              'original': c.get('original_amount') or c['forecast_amount']})
     out = [dict(o, category_id=o['id'], forecast=nearby.get(o['id']))
@@ -1320,7 +1338,6 @@ def _paybacks_for(user_id: int, table: str, snap: Optional[Dict[str, Any]]) -> L
     if table != 'expense_entries' or not snap:
         return []
     try:
-        import payback
         return payback.for_bill(user_id, snap)
     except Exception as e:
         log_warning(logger, TAG, f'user {user_id}: could not read what comes back: {e}')
@@ -1330,7 +1347,6 @@ def _paybacks_for(user_id: int, table: str, snap: Optional[Dict[str, Any]]) -> L
 def _back_for(user_id: int, entry_type: str, entry_id: Any) -> List[Dict[str, Any]]:
     """What was set to come back for this charge itself, and what has (payback.py)."""
     try:
-        import payback
         return payback.lines_for(user_id, entry_type, entry_id, plan=False)
     except Exception as e:
         log_warning(logger, TAG, f'user {user_id}: could not read what comes back for {entry_id}: {e}')
@@ -1563,6 +1579,8 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
     redis_manager.set_table_cache(table, user_id, entries, mark_dirty=True)
 
     restored = None
+    together: List[Dict[str, Any]] = []
+    together_changes: List[Dict[str, Any]] = []
     row_update: Dict[str, Any] = {}
     if moved:
         snap = (row or {}).get('depleted_bucket')
@@ -1577,19 +1595,28 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
                 # Not this bill's charge after all: what comes back for it is
                 # what the plan says again.
                 try:
-                    import payback
                     payback.reset_occurrence(user_id, snap)
                 except Exception as e:
                     log_warning(logger, TAG, f'user {user_id}: could not reset the money coming back: {e}')
         new_snap = None
+        pays = payback.settles(user_id, new_cid, amount, when) if table == 'income_entries' else []
+        if len(pays) > 1:
+            # The month's $410 and the $75 for groceries, in one transfer.
+            plan = {'entry_type': entry_type, 'table': table, 'credit_account_id': None}
+            together, together_changes = bank_split.file_together(user_id, plan, new_cid, when, amount, pays, 0,
+                                                                  entry_id=target.get('id'))
         try:
-            bucket = find_next_bucket_for_category(table, new_cid, user_id, as_of=_parse(when), amount=amount)
+            if together:
+                new_snap = together[0]['depleted_bucket']
+                row_update['split_parts'] = together if len(together) > 1 else None
+            bucket = None if together else \
+                find_next_bucket_for_category(table, new_cid, user_id, as_of=_parse(when), amount=amount)
             if bucket:
                 new_snap = _snapshot(table, bucket)
                 owed = _owed_period(user_id, table, bucket, when)
                 if owed and not target.get('original_date'):
                     target['original_date'] = owed
-            if table == 'income_entries':
+            if table == 'income_entries' and not together:
                 # Money back for a shared bill or charge, or no longer (payback.py).
                 for field in ('payback_of', 'payback_entry'):
                     target[field] = (new_snap or {}).get(field)
@@ -1601,8 +1628,9 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
         except Exception as e:
             log_warning(logger, TAG, f'user {user_id}: could not look ahead at the forecast for {table}/{new_cid}: {e}')
         try:
-            process_manual_entry_with_bucket(table, new_cid, when, Decimal(str(amount)), user_id,
-                                             as_of=_parse(when))
+            if not together:
+                process_manual_entry_with_bucket(table, new_cid, when, Decimal(str(amount)), user_id,
+                                                 as_of=_parse(when))
         except Exception as e:
             log_exception(logger, TAG, f'user {user_id}: depleting the forecast for {table}/{new_cid} failed: {e}')
         # Both cards' sides follow the budget: the one the entry left (its
@@ -1637,7 +1665,6 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
                 bill = None
         if bill:
             try:
-                import payback
                 payback.set_amounts(user_id, bill, paybacks)
             except Exception as e:
                 log_exception(logger, TAG, f'user {user_id}: saving what comes back failed: {e}')
@@ -1656,6 +1683,8 @@ def confirm(user_id: int, transaction_id: str, entry_id: int, entry_type: str,
     change = {'table': table, 'entry_id': target.get('id'), 'category_id': new_cid, 'action': 'categorise',
               'removed': False, 'date': when, 'amount': amount, 'is_bucket': 0, 'processed': 1,
               'original_date': None, 'restored': restored}
+    if together:
+        change = dict(together_changes[0], parts=together_changes, restored=restored)
     return True, 'Recorded.', change
 
 
@@ -2318,9 +2347,16 @@ def _pull(user_id: int, source: str = 'manual') -> Dict[str, Any]:
         # below can never outlive the transaction row it points at.
         redis_manager.flush_dirty_tables_for_user(user_id)
         made = create_entries(user_id)
+        doubled = None
+        try:
+            doubled = payback.drop_doubled(user_id)
+        except Exception as e:
+            log_exception(logger, TAG, f'user {user_id}: looking for shares expected twice failed: {e}')
         moved, released, moved_from = defer_unmatched(user_id)
         result.update(imported=made['imported'], skipped=made['skipped'], deferred=moved, released=released)
         moved = moved + released
+        if doubled:
+            moved, moved_from = moved + 1, min(d for d in (doubled, moved_from) if d)
         if made['imported'] or moved:
             since = min(d for d in (made['earliest'], moved_from) if d) if (made['earliest'] or moved_from) else None
             try:

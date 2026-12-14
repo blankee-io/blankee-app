@@ -691,6 +691,103 @@ def marked(user_id: int, rows) -> set:
     return out
 
 
+# ------------------------------------------------------------ money coming in
+
+# What a transfer may arrive short by: Venmo, Cash App and PayPal keep up to
+# 1.75% of an instant one. $560 sent on BA-01 came in as $550.20.
+FEE = 0.0175
+NEAR_DAYS = 15      # how far ahead something planned can be what was paid for
+MAX_TOGETHER = 8    # paybacks considered for one payment, the nearest first
+
+
+def _miss(expected: float, came: float) -> Optional[float]:
+    """How far a payment is from being exactly this, the fee allowed for, in
+    dollars; None when it is something else."""
+    short = round(expected - came, 2)
+    if abs(short - round(expected * FEE, 2)) <= 0.02:
+        return 0.0
+    if abs(short) <= 1.0 or 0 < short <= expected * FEE:
+        return abs(short)
+    return None
+
+
+def settles(user_id: int, category_id, amount, when) -> List[Dict[str, Any]]:
+    """
+    What a payment into an income category pays, when money is expected back
+    there: one payback, or several things at once - $485 is the month's $410
+    and the $75 for groceries. Empty when it is the category's own business.
+
+    One thing it is exactly, or that less a transfer fee, comes before any sum;
+    a sum has to be as exact, and has a payback in it; after that, the payback
+    it is closest to (bucket_utils.find_next_bucket_for_category).
+    """
+    from itertools import combinations
+    from bucket_utils import find_next_bucket_for_category
+    cid, came, day = _int(category_id), _money(amount), _d(when)
+    if cid is None or came <= 0 or day is None:
+        return []
+    horizon = (day + timedelta(days=NEAR_DAYS)).isoformat()
+    back = [e for e in _entries(user_id, TABLE) or []
+            if is_payback(e) and _is_open(e) and _int(e.get('category_id')) == cid and _money(e.get('amount')) > 0
+            and (e.get('payback_entry') or (period_of(e) or '') <= horizon)]
+    if not back:
+        return []
+    back = sorted(back, key=lambda e: (period_of(e) or '', _int(e.get('id')) or 0))[:MAX_TOGETHER]
+    own = find_next_bucket_for_category(TABLE, cid, user_id, as_of=day)
+    if own is not None and (_iso(own.get('date')) or '') > horizon:
+        own = None
+    open_ones = ([own] if own is not None else []) + back
+
+    def best(sets):
+        fits = [(m, len(s), i, s) for i, s in enumerate(sets)
+                for m in [_miss(_money(sum(_money(e.get('amount')) for e in s)), came)] if m is not None]
+        return list(min(fits, key=lambda f: f[:3])[3]) if fits else None
+
+    one = best([(e,) for e in open_ones])
+    if one is not None:
+        return one if is_payback(one[0]) else []
+    several = best([s for n in range(2, len(open_ones) + 1) for s in combinations(open_ones, n)])
+    if several is not None:
+        return several
+    closest = find_next_bucket_for_category(TABLE, cid, user_id, as_of=day, amount=came)
+    return [closest] if is_payback(closest) else []
+
+
+def drop_doubled(user_id: int) -> Optional[str]:
+    """
+    Take out a share that is expected although it has come. 1.76 expected one
+    again when it was paid before its bill was charged (follow_charge). What
+    the payment settled is written on its bank row, occurrence and all, so
+    this is not a guess. Returns the first day that changed, or None.
+    """
+    from bank_redis import get_linked_transactions
+    import bank_split
+    incomes = _entries(user_id, TABLE) or []
+    by_id = {_int(e.get('id')): e for e in incomes}
+    gone = []
+    for row in get_linked_transactions(user_id) or []:
+        if str(row.get('imported_entry_type') or '') != 'income':
+            continue
+        for p in bank_split.parts_of(row) or [{'entry_id': row.get('imported_to_entry_id'),
+                                               'depleted_bucket': row.get('depleted_bucket')}]:
+            snap, came = bank_split._json(p.get('depleted_bucket')), by_id.get(_int(p.get('entry_id')))
+            if not isinstance(snap, dict) or came is None or _is_open(came) or not _int(snap.get('payback_of')) \
+                    or _int(came.get('payback_of')) != _int(snap.get('payback_of')) \
+                    or _int(came.get('category_id')) != _int(snap.get('category_id')):
+                continue
+            period = period_of(snap)
+            gone += [e for e in incomes if _is_open(e) and _int(e.get('payback_of')) == _int(snap.get('payback_of'))
+                     and _int(e.get('category_id')) == _int(snap.get('category_id')) and period_of(e) == period]
+            if period and period_of(came) != period:
+                from redis_crud import update_entry
+                update_entry(TABLE, came['id'], {'original_date': period}, user_id)
+    if not gone:
+        return None
+    _drop(user_id, [e.get('id') for e in gone])
+    log_info(logger, TAG, f'user {user_id}: {len(gone)} share(s) expected again after they came, dropped')
+    return min(d for d in (_iso(e.get('date')) for e in gone) if d)
+
+
 # ------------------------------------------------------- for other screens
 
 def _charge_names(user_id: int, entry_type: str) -> Dict[int, str]:

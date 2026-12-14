@@ -18526,6 +18526,8 @@ def confirm_transaction():
     if change and not change.get('removed'):
         # A split's parts are each an occurrence of their own bill.
         for part in change.get('parts') or [change]:
+            if part.get('removed'):
+                continue    # a forecast it settled, for the page to take out
             asked = recurring_drift.observe(current_user.id, part['table'], part['category_id'],
                                             part['date'], part['amount'],
                                             entry_id=part['entry_id'], transaction_id=str(transaction_id))

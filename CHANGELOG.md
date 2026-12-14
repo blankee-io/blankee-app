@@ -20,6 +20,11 @@ this file; the admin console links to it, it does not read it.
   The charge keeps its cost; what is due is forecast as income on its day and
   waits like a bill. A plan's half is shown and changed in the same place.
 
+- **One transfer for several things.** $485 from someone who owes the month's
+  $410 and $75 for groceries is filed as both: an entry for each, waiting as
+  one row to confirm, and undone with the scissors. The 1.75% Venmo, Cash App
+  or PayPal keeps of an instant transfer is allowed for.
+
 ### Changed
 
 - In "Did these come through?" the Split button is a pair of scissors.
@@ -30,7 +35,13 @@ this file; the admin console links to it, it does not read it.
 ### Fixed
 
 - A share paid before its bill was charged was expected a second time once
-  the bill came in.
+  the bill came in. The next bank sync takes out one that was.
+- Money the bank brought in for a Wages category took whatever was planned
+  there nearest to the day, so a payback was told apart from the month's own
+  money by its date and not by its amount.
+- Income weeks ahead of what is planned settles it only when it is about that
+  amount: $30 was next month's $410 once this month's had been paid.
+- A payback no longer counts when asking whether a wage has changed.
 - Confirming money received into another category lost the forecast it had
   been taken for, until the next time the data was loaded.
 - "back from" a bill, and its lock, went from the daily view when the page

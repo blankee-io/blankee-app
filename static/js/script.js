@@ -2440,7 +2440,8 @@ function _bankItemHtml(item, symbol) {
     var choose = parts.length
         ? '<ul class="bucket-prompt-parts">' + parts.map(function (p) {
               return '<li data-payback-entry="' + _bucketEscape(p.entry_id) + '">' +
-                     '<span class="bucket-prompt-part-name">' + _bucketEscape(p.category_name) + '</span>' +
+                     '<span class="bucket-prompt-part-name">' + _bucketEscape(p.category_name) +
+                         (p['for'] ? ' <span class="payback-note">back from ' + _bucketEscape(p['for']) + '</span>' : '') + '</span>' +
                      '<span class="bucket-prompt-part-amount">' + symbol + Number(p.amount).toFixed(2) + '</span>' +
                      (income ? '' : _paybackButton((p.back || []).length)) +
                      _paidBackHtml([], p.back, symbol) + '</li>';
